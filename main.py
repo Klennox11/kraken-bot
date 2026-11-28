@@ -15,13 +15,13 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from kbot.config import Settings
+from kbot.config import PROFILES, Settings, for_bot
 from kbot.fx import AMBER, CYAN, DIM, GREEN, RED, TEAL, WHITE, hud_panel
 from kbot.hud import console
 
 
 def settings(a) -> Settings:
-    s = Settings()
+    s = for_bot(getattr(a, "bot", None) or "day")
     if getattr(a, "min_volume", None) is not None:
         s.min_volume_usd = a.min_volume
     if getattr(a, "max_spread", None) is not None:
@@ -103,6 +103,7 @@ def cmd_backtest(a) -> None:
 
     S = {m: summarize(res[m][0]) for m in modes}
     days = 720 * base.interval / 1440
+    console.print(Text(f"BOT: {base.bot.upper()} ({base.describe()})", f"bold {GREEN}"))
     pos = base.position_pct
 
     def cell(m, key, fmt, color=True):
@@ -124,7 +125,7 @@ def cmd_backtest(a) -> None:
     t.add_row("Avg result per trade (after costs)", *(cell(m, "net", lambda v: f"{v:+.3f}%") for m in modes))
     t.add_row(f"Account result ({pos:.0%} per trade)", *(cell(m, "acct", lambda v: f"{v * pos:+.2f}%") for m in modes))
     t.add_row("Avg coin buy & hold", *(Text(f"{statistics.mean(holds):+.2f}%", WHITE) for _ in modes))
-    console.print(hud_panel(t, f"BACKTEST: {len(holds)} COINS, LAST {days:.1f} DAYS OF 5-MIN CANDLES"))
+    console.print(hud_panel(t, f"BACKTEST: {len(holds)} COINS, LAST {days:.1f} DAYS OF {base.interval}-MIN CANDLES"))
     console.print(Text("* stop losses and time-limit exits always pay the taker fee + spread, in both modes", DIM))
 
     for m in modes:
@@ -153,9 +154,9 @@ def cmd_backtest(a) -> None:
 def cmd_run(a) -> None:
     from kbot.bots import Board, Market, guard, risk, strategy, trade
     from kbot.hud import render
-    from kbot.paper import PaperAccount
+    from kbot.paper import PaperAccount, db_for
     s = settings(a)
-    acct = PaperAccount(s.start_balance)
+    acct = PaperAccount(s.start_balance, db_for(s.bot))
     b = Board()
     mk = Market(s, b)
     eq_hist: list[float] = []
@@ -203,8 +204,8 @@ def cmd_run(a) -> None:
 
 def cmd_report(a) -> None:
     from kbot.config import fee_tier
-    from kbot.paper import PaperAccount
-    acct = PaperAccount(Settings().start_balance)
+    from kbot.paper import PaperAccount, db_for
+    acct = PaperAccount(Settings().start_balance, db_for(a.bot))
     st = acct.stats()
     t = table("Metric", "Value")
     eq = acct.cash + sum(p["cost"] for p in acct.positions())
@@ -216,7 +217,7 @@ def cmd_report(a) -> None:
             ("30-day volume / Kraken fee tier", f"${acct.volume_30d():,.0f} / tier {fee_tier(acct.volume_30d())[0]}")]
     for k, v in rows:
         t.add_row(k, v)
-    console.print(hud_panel(t, "PAPER TRADING REPORT"))
+    console.print(hud_panel(t, f"PAPER TRADING REPORT: {a.bot.upper()} BOT"))
     by = {}
     for tr in acct.trades(100_000):
         by.setdefault(tr["reason"], []).append(tr["pnl"])
@@ -227,10 +228,31 @@ def cmd_report(a) -> None:
         console.print(hud_panel(r, "HOW TRADES ENDED"))
 
 
+def compare_bots(a) -> None:
+    from kbot.config import fee_tier
+    from kbot.paper import PaperAccount, db_for
+    t = table("Metric", *(f"{n.upper()} BOT" for n in PROFILES))
+    accts = {n: PaperAccount(Settings().start_balance, db_for(n)) for n in PROFILES}
+    rows = {n: (acct, acct.stats(), acct.cash + sum(p["cost"] for p in acct.positions())) for n, acct in accts.items()}
+
+    def col(v, good=None):
+        return Text(v, WHITE if good is None else (GREEN if good else RED))
+    t.add_row("Strategy", *(col(for_bot(n).describe()) for n in PROFILES))
+    t.add_row("Value (open trades at cost)", *(col(f"${eq:,.2f}", eq >= ac.start) for ac, st, eq in rows.values()))
+    t.add_row("Profit / loss", *(col(f"${eq - ac.start:+,.2f} ({eq / ac.start - 1:+.1%})", eq >= ac.start)
+                                 for ac, st, eq in rows.values()))
+    t.add_row("Closed trades", *(col(str(st["n"])) for ac, st, eq in rows.values()))
+    t.add_row("Win rate", *(col(f"{st['wins'] / st['n']:.0%}" if st["n"] else "-") for ac, st, eq in rows.values()))
+    t.add_row("Fees paid to Kraken", *(Text(f"${ac.fees:,.2f}", AMBER) for ac, st, eq in rows.values()))
+    t.add_row("Fee tier", *(col(f"tier {fee_tier(ac.volume_30d())[0]}") for ac, st, eq in rows.values()))
+    t.add_row("Open trades", *(col(str(len(ac.positions()))) for ac, st, eq in rows.values()))
+    console.print(hud_panel(t, "BOT vs BOT"))
+
+
 def cmd_reset(a) -> None:
-    from kbot.paper import PaperAccount
-    PaperAccount(Settings().start_balance).reset()  # next 'run' creates a new account with --balance (default 1000)
-    console.print(f"[bold {GREEN}]Paper account wiped. Next run starts fresh.[/]")
+    from kbot.paper import PaperAccount, db_for
+    PaperAccount(Settings().start_balance, db_for(a.bot)).reset()  # next 'run' creates a new account
+    console.print(f"[bold {GREEN}]{a.bot.upper()} bot's paper account wiped. Next run starts fresh.[/]")
 
 
 def main() -> None:
@@ -238,6 +260,8 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def coin_args(x):
+        x.add_argument("--bot", choices=list(PROFILES), default="day",
+                       help="day = 5-min candles (default), hourly = 1-hour candles")
         x.add_argument("--min-volume", type=float, help="min 24h volume in USD (default 50000)")
         x.add_argument("--max-spread", type=float, help="max spread in bps (default 30)")
         x.add_argument("--fee", type=float, help="force a taker fee in %% (default: Kraken tier 1 = 0.80, auto tiers)")
@@ -258,8 +282,11 @@ def main() -> None:
     r.add_argument("--mode", choices=["taker", "maker"], default="taker",
                    help="taker = market orders (default); maker = cheaper-fee limit orders")
     r.set_defaults(func=cmd_run)
-    sub.add_parser("report", help="paper trading results").set_defaults(func=cmd_report)
-    sub.add_parser("reset", help="wipe paper account").set_defaults(func=cmd_reset)
+    for name, fn, hlp in (("report", cmd_report, "paper trading results"), ("reset", cmd_reset, "wipe paper account")):
+        x = sub.add_parser(name, help=hlp)
+        x.add_argument("--bot", choices=list(PROFILES), default="day")
+        x.set_defaults(func=fn)
+    sub.add_parser("compare", help="both bots side by side").set_defaults(func=compare_bots)
     a = p.parse_args()
     a.func(a)
 

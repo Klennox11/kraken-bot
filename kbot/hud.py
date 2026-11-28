@@ -33,7 +33,7 @@ def render(acct: PaperAccount, mk: Market, b: Board, s: Settings, eq_hist: list[
     c = b.counts
     t_up = int(time.time() - b.started)
 
-    title = Text.assemble(banner("KRAKEN"), "\n", ("CRYPTO DAY-TRADER // PAPER", DIM))
+    title = Text.assemble(banner("KRAKEN"), "\n", (f"BOT: {s.bot.upper()} // {s.interval}-MIN CANDLES", f"bold {GREEN}"))
 
     stat = Text()
     stat.append_text(blink("■ LIVE ", RED) if mk.feed.connected else Text("■ RECONNECTING ", AMBER))

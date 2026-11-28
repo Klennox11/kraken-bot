@@ -9,6 +9,11 @@ ROOT = Path(__file__).resolve().parent.parent
 DB = ROOT / "paper_kraken.db"
 
 
+def db_for(bot: str) -> Path:
+    """Each bot has its own fake account file."""
+    return ROOT / f"paper_{bot}.db"
+
+
 def walk_book(levels: list[tuple[float, float]], usd: float | None = None, qty: float | None = None):
     """Fill against book levels [(price, qty), ...] best first.
     Give usd (to buy) or qty (to sell). Returns (qty_filled, usd_value, avg_price)."""

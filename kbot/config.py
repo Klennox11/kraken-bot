@@ -22,8 +22,18 @@ def fee_tier(volume_30d: float) -> tuple[int, float, float]:
     return tier + 1, FEE_TIERS[tier][1], FEE_TIERS[tier][2]
 
 
+# The two bots. "day" = the original 5-minute day trader. "hourly" = 1-hour candles: fewer trades
+# aiming for bigger moves, so the fee is a smaller share of each one. Anything not listed = default.
+PROFILES = {
+    "day": {},
+    "hourly": dict(interval=60, breakout_lookback=24, max_hold_candles=24, cooldown_min=120,
+                   entry_timeout_candles=1),
+}
+
+
 @dataclass
 class Settings:
+    bot: str = "day"
     # --- account (fake money)
     start_balance: float = 1_000.0
     position_pct: float = 0.05          # each trade uses 5% of equity
@@ -71,7 +81,19 @@ class Settings:
     auto_tier: bool = True
     extra_slip_bps: float = 2.0         # backtest only: extra slippage on top of the spread
 
+    def describe(self) -> str:
+        hold_h = self.max_hold_candles * self.interval / 60
+        return (f"{self.interval}-min candles, {self.breakout_lookback * self.interval / 60:g}h breakout, "
+                f"max hold {hold_h:g}h")
+
     def round_trip_cost_pct(self, spread_bps: float) -> float:
         # Same filter in both modes (so they trade the same signals): losing trades exit with a
         # market order, so the worst-case cost is the taker round trip.
         return 2 * self.taker_fee_pct + spread_bps / 100
+
+
+def for_bot(name: str) -> Settings:
+    s = Settings(bot=name)
+    for k, v in PROFILES[name].items():
+        setattr(s, k, v)
+    return s

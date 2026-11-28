@@ -50,6 +50,14 @@ All Kraken USD coins with **24h volume >= $50k** and **spread <= 0.30%**, exclud
 Fills are counted conservatively: a waiting buy only counts as filled once the price trades
 *below* it, and a waiting sell only once the price trades *above* it.
 
+## Two bots
+| Bot | Candles | Breakout | Max hold | Own account file |
+|---|---|---|---|---|
+| `day` (default) | 5 min | 1 hour high | 2 hours | `paper_day.db` |
+| `hourly` | 1 hour | 24 hour high | 24 hours | `paper_hourly.db` |
+
+Run each in its own PowerShell window (`--bot day` / `--bot hourly`), then `uv run main.py compare`.
+
 ## Run it (Windows PowerShell)
 ```powershell
 uv run main.py scan        # which coins it will trade
@@ -89,3 +97,15 @@ The fee filter (only trade coins whose typical move is bigger than the round-tri
 stricter at Tier 1, so the bot only takes the biggest breakouts, and those nearly pay for the
 fees. With cheaper fees, the filter lets in many small moves that don't. Lesson: **bigger moves
 are what matter.** Only 8 trades is far too few to trust, but it points toward longer candles.
+
+## Hourly bot, 30-day backtest (Nov 28, 2026; 132 coins)
+| | Tier 1 taker | Tier 1 maker | Tier 3 taker |
+|---|---|---|---|
+| Trades | 262 | 252 | 775 |
+| Avg result per trade after costs | -1.98% | -1.82% | -0.88% |
+| Account result (5% per trade) | **-25.9%** | -22.9% | -34.1% |
+| Avg coin buy & hold | -19.9% | -19.9% | -19.9% |
+
+A falling month (the average coin lost 20%): breakouts kept failing, and 153 of 262 trades hit the
+stop loss. Even before fees the trades lost money (-0.23% avg). Long-only breakout buying does
+badly when the whole market is going down.

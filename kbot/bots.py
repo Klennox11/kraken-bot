@@ -104,7 +104,7 @@ def strategy(mk: Market, s: Settings, b: Board) -> list[tuple[str, dict]]:
         sig = entry_signal(candles, s, mk.spread_bps(sym))
         if sig:
             sigs.append((sym, sig))
-            b.log("STRATEGY", f"BUY {sym}: 1h breakout, volume {sig['vol_x']:.1f}x, move size {sig['atr_pct']:.2f}%",
+            b.log("STRATEGY", f"BUY {sym}: {s.breakout_lookback * s.interval / 60:g}h breakout, volume {sig['vol_x']:.1f}x, move size {sig['atr_pct']:.2f}%",
                   "green")
     if checked:
         b.counts["checks"] += checked
