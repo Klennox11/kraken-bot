@@ -7,6 +7,21 @@ NOT_TRADED = {"USDT", "USDC", "DAI", "PYUSD", "USDG", "USDE", "RLUSD", "TUSD", "
               "BUSD", "GUSD", "LUSD", "FRAX", "USDP", "MIM", "SUSD", "CRVUSD", "GHO", "USDD", "AUSD", "USDF", "TGBP"}
 
 
+# Kraken Pro spot fee tiers (from kraken.com/pro/fees, Nov 2026):
+# (30-day volume in USD, maker %, taker %). Your tier depends on your last 30 days of trading.
+FEE_TIERS = [
+    (0, 0.40, 0.80), (2_500, 0.30, 0.60), (10_000, 0.22, 0.38), (25_000, 0.20, 0.35),
+    (50_000, 0.15, 0.30), (100_000, 0.12, 0.25), (250_000, 0.10, 0.22), (500_000, 0.08, 0.20),
+    (1_000_000, 0.06, 0.18), (2_500_000, 0.04, 0.15), (5_000_000, 0.02, 0.12), (10_000_000, 0.00, 0.10),
+]
+
+
+def fee_tier(volume_30d: float) -> tuple[int, float, float]:
+    """Returns (tier number, maker %, taker %) for a 30-day volume."""
+    tier = max(i for i, (v, _, _) in enumerate(FEE_TIERS) if volume_30d >= v)
+    return tier + 1, FEE_TIERS[tier][1], FEE_TIERS[tier][2]
+
+
 @dataclass
 class Settings:
     # --- account (fake money)
@@ -49,9 +64,11 @@ class Settings:
     mode: str = "taker"
     entry_timeout_candles: int = 2      # maker: cancel the buy order if not filled within 10 min
 
-    # --- Kraken costs (Kraken Pro starting tier; check yours at pro.kraken.com > Fees)
-    taker_fee_pct: float = 0.40         # market orders pay the taker fee
-    maker_fee_pct: float = 0.25         # resting limit orders pay the (lower) maker fee
+    # --- Kraken Pro costs. Starts at Tier 1; in live paper trading the tier moves up automatically
+    #     with the account's own 30-day volume (unless you force a fee with --fee / --maker-fee).
+    taker_fee_pct: float = 0.80         # market orders pay the taker fee
+    maker_fee_pct: float = 0.40         # resting limit orders pay the (lower) maker fee
+    auto_tier: bool = True
     extra_slip_bps: float = 2.0         # backtest only: extra slippage on top of the spread
 
     def round_trip_cost_pct(self, spread_bps: float) -> float:

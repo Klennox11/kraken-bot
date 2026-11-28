@@ -32,7 +32,9 @@ All Kraken USD coins with **24h volume >= $50k** and **spread <= 0.30%**, exclud
 (about 130 coins). Change it with `--min-volume` and `--max-spread`.
 
 ## Costs
-- Kraken Pro taker fee: **0.40%** per trade at the starting tier (`--fee` to set yours; see pro.kraken.com > Fees)
+- Kraken Pro fees depend on your 30-day volume. **Tier 1: 0.40% maker / 0.80% taker**; Tier 2 ($2.5k+):
+  0.30/0.60; Tier 3 ($10k+): 0.22/0.38 ... The live bot tracks its own 30-day volume and moves up the
+  tiers automatically. Backtest a tier with `--tier 3`, or force fees with `--fee` / `--maker-fee`.
 - Spread and order-book depth: from the live order book
 - A round trip (buy + sell) costs about **0.8-1.0%**. Most short-term moves are smaller than that.
 
@@ -75,3 +77,15 @@ only fills if the price falls back, which mostly happens when the breakout is fa
 breakouts that kept going never came back to fill the order. Saving 0.25% in fees cost about 0.7%
 in worse trades. This is a well-known effect, and it's why "just use limit orders" doesn't fix a
 strategy that has no edge.
+
+## Real Kraken Pro fees (Nov 28, 2026)
+| | Tier 1 (0.80% taker) | Tier 3 (0.38% taker) |
+|---|---|---|
+| Trades in 2.5 days | 8 | 55 |
+| Avg move before costs (taker) | **+1.76%** | +0.08% |
+| Avg result after costs (taker / maker) | **-0.07% / +0.04%** | -0.86% / -0.93% |
+
+The fee filter (only trade coins whose typical move is bigger than the round-trip cost) gets much
+stricter at Tier 1, so the bot only takes the biggest breakouts, and those nearly pay for the
+fees. With cheaper fees, the filter lets in many small moves that don't. Lesson: **bigger moves
+are what matter.** Only 8 trades is far too few to trust, but it points toward longer candles.

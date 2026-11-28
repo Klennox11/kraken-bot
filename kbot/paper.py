@@ -80,6 +80,13 @@ class PaperAccount:
                        "MAX(pnl_pct) best, MIN(pnl_pct) worst FROM trades")[0]
         return r
 
+    def volume_30d(self) -> float:
+        """Buy + sell value traded in the last 30 days (what Kraken uses for your fee tier)."""
+        since = time.time() - 30 * 86400
+        closed = self._rows("SELECT COALESCE(SUM(cost + proceeds),0) v FROM trades WHERE closed>=?", since)[0]["v"]
+        open_ = self._rows("SELECT COALESCE(SUM(cost),0) v FROM positions WHERE opened>=?", since)[0]["v"]
+        return closed + open_
+
     def equity(self) -> float:
         return self.cash + sum(p["qty"] * p["last"] for p in self.positions())
 

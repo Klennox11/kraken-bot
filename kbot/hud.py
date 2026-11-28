@@ -46,8 +46,9 @@ def render(acct: PaperAccount, mk: Market, b: Board, s: Settings, eq_hist: list[
     stat.append("FEES PAID ", DIM)
     stat.append(f"${acct.fees:,.2f}   ", AMBER)
     stat.append("MODE ", DIM)
-    stat.append(f"MAKER {s.maker_fee_pct:.2f}%\n" if s.mode == "maker" else f"TAKER {s.taker_fee_pct:.2f}%\n",
+    stat.append(f"MAKER {s.maker_fee_pct:.2f}%" if s.mode == "maker" else f"TAKER {s.taker_fee_pct:.2f}%",
                 f"bold {GREEN if s.mode == 'maker' else CYAN}")
+    stat.append(f"  (Kraken tier {b.tier})\n" if b.tier else "\n", DIM)
     stat.append("SLOTS ", DIM)
     stat.append_text(gauge(len(pos) / s.max_positions, 10, CYAN))
     stat.append(f" {len(pos)}/{s.max_positions}   WINS ", DIM)

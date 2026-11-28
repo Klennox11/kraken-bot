@@ -29,6 +29,7 @@ class Board:
     last_checked: dict = field(default_factory=dict)  # symbol -> last closed candle time evaluated
     cooldown: dict = field(default_factory=dict)      # symbol -> time we may trade it again
     pending: dict = field(default_factory=dict)       # maker mode: symbol -> waiting buy order
+    tier: int = 0                                     # current Kraken fee tier (0 = not computed yet)
     counts: dict = field(default_factory=lambda: dict(checks=0, signals=0, vetoed=0, buys=0, missed=0))
     started: float = field(default_factory=time.time)
 

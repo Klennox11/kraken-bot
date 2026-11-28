@@ -27,11 +27,15 @@ def settings(a) -> Settings:
     if getattr(a, "max_spread", None) is not None:
         s.max_spread_bps = a.max_spread
     if getattr(a, "fee", None) is not None:
-        s.taker_fee_pct = a.fee
+        s.taker_fee_pct, s.auto_tier = a.fee, False
     if getattr(a, "maker_fee", None) is not None:
-        s.maker_fee_pct = a.maker_fee
+        s.maker_fee_pct, s.auto_tier = a.maker_fee, False
     if getattr(a, "mode", None):
         s.mode = a.mode
+    if getattr(a, "tier", None):
+        from kbot.config import FEE_TIERS
+        _, s.maker_fee_pct, s.taker_fee_pct = FEE_TIERS[a.tier - 1]
+        s.auto_tier = False
     if getattr(a, "balance", None):
         s.start_balance = a.balance
     return s
@@ -155,7 +159,17 @@ def cmd_run(a) -> None:
     b = Board()
     mk = Market(s, b)
     eq_hist: list[float] = []
-    last = dict(universe=0.0, strat=0.0, eq=0.0)
+    last = dict(universe=0.0, strat=0.0, eq=0.0, tier=0.0)
+
+    def update_tier() -> None:
+        from kbot.config import fee_tier
+        if not s.auto_tier:
+            return
+        n, mk_fee, tk_fee = fee_tier(acct.volume_30d())
+        if (mk_fee, tk_fee) != (s.maker_fee_pct, s.taker_fee_pct) and b.tier:
+            b.log("TRADER", f"30-day volume reached Kraken fee TIER {n}: maker {mk_fee:.2f}% / taker {tk_fee:.2f}%",
+                  "bold green")
+        s.maker_fee_pct, s.taker_fee_pct, b.tier = mk_fee, tk_fee, n
     stop_at = time.time() + a.minutes * 60 if a.minutes else None
     with Live(console=console, refresh_per_second=2, get_renderable=lambda: render(acct, mk, b, s, eq_hist)):
         try:
@@ -174,6 +188,9 @@ def cmd_run(a) -> None:
                 except Exception as e:
                     b.log("MARKET", f"error: {type(e).__name__}: {str(e)[:70]}", "red")
                     last["universe"] = min(last["universe"], now - s.universe_refresh_s + 30)  # retry soon
+                if now - last["tier"] >= 30:
+                    last["tier"] = now
+                    update_tier()
                 if now - last["eq"] >= 10:
                     last["eq"] = now
                     eq_hist.append(acct.equity())
@@ -185,6 +202,7 @@ def cmd_run(a) -> None:
 
 
 def cmd_report(a) -> None:
+    from kbot.config import fee_tier
     from kbot.paper import PaperAccount
     acct = PaperAccount(Settings().start_balance)
     st = acct.stats()
@@ -194,7 +212,8 @@ def cmd_report(a) -> None:
             ("Closed trades", str(st["n"])), ("Win rate", f"{st['wins'] / st['n']:.0%}" if st["n"] else "-"),
             ("Realized P&L", f"${st['pnl']:+,.2f}"), ("Fees paid to Kraken", f"${acct.fees:,.2f}"),
             ("Best / worst", f"{st['best']:+.2f}% / {st['worst']:+.2f}%" if st["n"] else "-"),
-            ("Open trades", str(len(acct.positions())))]
+            ("Open trades", str(len(acct.positions()))),
+            ("30-day volume / Kraken fee tier", f"${acct.volume_30d():,.0f} / tier {fee_tier(acct.volume_30d())[0]}")]
     for k, v in rows:
         t.add_row(k, v)
     console.print(hud_panel(t, "PAPER TRADING REPORT"))
@@ -221,8 +240,8 @@ def main() -> None:
     def coin_args(x):
         x.add_argument("--min-volume", type=float, help="min 24h volume in USD (default 50000)")
         x.add_argument("--max-spread", type=float, help="max spread in bps (default 30)")
-        x.add_argument("--fee", type=float, help="your Kraken taker fee in %% (default 0.40)")
-        x.add_argument("--maker-fee", type=float, help="your Kraken maker fee in %% (default 0.25)")
+        x.add_argument("--fee", type=float, help="force a taker fee in %% (default: Kraken tier 1 = 0.80, auto tiers)")
+        x.add_argument("--maker-fee", type=float, help="force a maker fee in %% (default: tier 1 = 0.40, auto tiers)")
 
     sc = sub.add_parser("scan", help="list tradable coins")
     coin_args(sc)
@@ -230,6 +249,7 @@ def main() -> None:
     bt = sub.add_parser("backtest", help="test the strategy on recent history")
     coin_args(bt)
     bt.add_argument("--limit", type=int, default=1000, help="only the N biggest coins")
+    bt.add_argument("--tier", type=int, choices=range(1, 13), help="use a Kraken Pro fee tier (default 1)")
     bt.set_defaults(func=cmd_backtest)
     r = sub.add_parser("run", help="live paper trading + dashboard")
     coin_args(r)
