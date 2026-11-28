@@ -18,22 +18,42 @@ FEE_TIERS = [
 
 def fee_tier(volume_30d: float) -> tuple[int, float, float]:
     """Returns (tier number, maker %, taker %) for a 30-day volume."""
+    volume_30d = max(0.0, volume_30d)  # guard against tiny negative rounding errors
     tier = max(i for i, (v, _, _) in enumerate(FEE_TIERS) if volume_30d >= v)
     return tier + 1, FEE_TIERS[tier][1], FEE_TIERS[tier][2]
 
 
-# The two bots. "day" = the original 5-minute day trader. "hourly" = 1-hour candles: fewer trades
-# aiming for bigger moves, so the fee is a smaller share of each one. Anything not listed = default.
+# The bots. Anything not listed uses the Settings defaults below.
 PROFILES = {
-    "day": {},
-    "hourly": dict(interval=60, breakout_lookback=24, max_hold_candles=24, cooldown_min=120,
-                   entry_timeout_candles=1),
+    # 5-min breakout day trader (the original)
+    "day": dict(strategy="breakout"),
+    # 1-hour breakout: fewer, bigger moves
+    "hourly": dict(strategy="breakout", interval=60, breakout_lookback=24, max_hold_candles=24,
+                   cooldown_min=120, entry_timeout_candles=1),
+    # mean reversion: buy a sharp drop (RSI < 25 and far below its 20-hour average), sell at the average
+    "dip": dict(strategy="dip", interval=60, stop_atr=1.5, breakeven_at_atr=99, max_hold_candles=24,
+                cooldown_min=120, entry_timeout_candles=1),
+    # pump chaser: +3% in 15 min on 3x volume, 15% bets, wide stops. High risk, high variance.
+    "risky": dict(strategy="risky", position_pct=0.15, max_positions=5, stop_atr=2.0, target_atr=4.0,
+                  breakeven_at_atr=2.0, max_hold_candles=12, daily_loss_limit=0.10, cooldown_min=15),
+    # Turtle trend following on daily candles: buy a 20-day high, sell on a 10-day low
+    "trend": dict(strategy="trend", interval=1440, exit="channel", breakout_lookback=20, exit_lookback=10,
+                  stop_atr=2.0, position_pct=0.10, cooldown_min=1440),
+    # cross-sectional momentum: hold the 5 coins with the best 7-day return, re-checked daily
+    "rotation": dict(strategy="rotation", interval=1440, exit="rotation", rotation_top=5,
+                     momentum_lookback=7, position_pct=0.19, max_positions=5),
+    # BTC + ETH only, held while above the 50-day average
+    "btc-trend": dict(strategy="sma", interval=1440, exit="sma", sma_len=50, position_pct=0.49,
+                      max_positions=2, only_coins=("BTC/USD", "ETH/USD"), stop_atr=99, cooldown_min=1440),
 }
 
 
 @dataclass
 class Settings:
     bot: str = "day"
+    strategy: str = "breakout"          # breakout | dip | risky | trend | rotation | sma
+    exit: str = "levels"                # levels (stop/target/time) | channel | sma | rotation
+    only_coins: tuple = ()              # limit a bot to these coins (empty = all tradable)
     # --- account (fake money)
     start_balance: float = 1_000.0
     position_pct: float = 0.05          # each trade uses 5% of equity
@@ -54,6 +74,21 @@ class Settings:
     vol_lookback: int = 20
     atr_len: int = 14                   # ATR = typical candle size, used for stops/targets
     min_atr_vs_cost: float = 1.0        # skip coins whose typical move is smaller than the round-trip cost
+
+    # --- dip (mean reversion)
+    rsi_len: int = 14
+    rsi_max: float = 25.0
+    bb_len: int = 20
+    bb_k: float = 2.5                   # close at least 2.5 standard deviations below the average
+    # --- risky (pump chaser)
+    pump_candles: int = 3
+    pump_pct: float = 3.0
+    pump_vol_mult: float = 3.0
+    # --- trend / sma / rotation (daily candles)
+    exit_lookback: int = 10             # trend: sell when price closes below the lowest low of 10 days
+    sma_len: int = 50
+    momentum_lookback: int = 7
+    rotation_top: int = 5
 
     # --- exits
     stop_atr: float = 1.0               # stop loss 1 ATR below entry
@@ -81,10 +116,20 @@ class Settings:
     auto_tier: bool = True
     extra_slip_bps: float = 2.0         # backtest only: extra slippage on top of the spread
 
+    def tf(self) -> str:
+        return {5: "5-min", 60: "1-hour", 1440: "daily"}.get(self.interval, f"{self.interval}-min")
+
     def describe(self) -> str:
         hold_h = self.max_hold_candles * self.interval / 60
-        return (f"{self.interval}-min candles, {self.breakout_lookback * self.interval / 60:g}h breakout, "
-                f"max hold {hold_h:g}h")
+        return {
+            "breakout": f"{self.tf()} candles, {self.breakout_lookback * self.interval / 60:g}h breakout, "
+                        f"max hold {hold_h:g}h",
+            "dip": f"{self.tf()} candles, buy RSI<{self.rsi_max:g} crash, sell at the average",
+            "risky": f"{self.tf()} candles, chase +{self.pump_pct:g}% pumps, {self.position_pct:.0%} bets",
+            "trend": f"daily, buy {self.breakout_lookback}-day high, sell {self.exit_lookback}-day low",
+            "rotation": f"daily, hold top {self.rotation_top} by {self.momentum_lookback}-day momentum",
+            "sma": f"daily, BTC+ETH above {self.sma_len}-day average",
+        }[self.strategy]
 
     def round_trip_cost_pct(self, spread_bps: float) -> float:
         # Same filter in both modes (so they trade the same signals): losing trades exit with a

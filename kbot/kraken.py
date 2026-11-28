@@ -5,6 +5,7 @@ WS v2 (wss://ws.kraken.com/v2)               live ticker, order book (top 10 lev
 """
 import asyncio
 import json
+from pathlib import Path
 import threading
 import time
 from collections import deque
@@ -16,6 +17,7 @@ import websockets
 from .config import Settings
 
 REST = "https://api.kraken.com/0/public"
+CACHE = Path(__file__).resolve().parent.parent / "data"
 WS = "wss://ws.kraken.com/v2"
 
 
@@ -76,23 +78,31 @@ class KrakenREST:
                              and m["spread_bps"] <= s.max_spread_bps)
         return out
 
-    def candles(self, symbol: str, interval: int = 5) -> list[tuple]:
-        """Up to 720 recent candles (2.5 days of 5-min). Last one is still forming."""
+    def candles(self, symbol: str, interval: int = 5, max_age_s: float | None = None) -> list[tuple]:
+        """Up to 720 recent candles (5-min: 2.5 days, 1-hour: 30 days, daily: ~2 years).
+        The last one is still forming. With max_age_s, a saved copy younger than that is reused."""
+        f = CACHE / f"{interval}_{symbol.replace('/', '-')}.json"
+        if max_age_s and f.exists() and time.time() - f.stat().st_mtime < max_age_s:
+            return [tuple(r) for r in json.loads(f.read_text())]
         res = self._get("OHLC", pair=symbol, interval=interval)
         rows = next(v for k, v in res.items() if k != "last")
-        return [(int(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[6])) for r in rows]
+        out = [(int(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[6])) for r in rows]
+        if max_age_s:
+            CACHE.mkdir(exist_ok=True)
+            f.write_text(json.dumps(out))
+        return out
 
 
 class KrakenFeed:
     """Live WebSocket feed in a background thread. The bots read the latest data from it."""
 
-    def __init__(self, interval: int = 5, depth: int = 10):
-        self.interval, self.depth = interval, depth
+    def __init__(self, intervals=(5,), depth: int = 10):
+        self.intervals, self.depth = tuple(sorted(set(intervals))), depth
         self.lock = threading.RLock()
         self.symbols: set[str] = set()
         self.ticker: dict[str, dict] = {}
         self.books: dict[str, dict] = {}       # symbol -> {"bids": {price: qty}, "asks": {...}}
-        self.candles: dict[str, dict] = {}     # symbol -> {begin_epoch: [o, h, l, c, v]}
+        self.candles: dict[tuple, dict] = {}   # (symbol, interval) -> {begin_epoch: [o, h, l, c, v]}
         self.connected = False
         self.msgs = deque(maxlen=2000)          # timestamps, for messages/second
         self.events = deque(maxlen=50)          # (text, style) for the MARKET bot panel
@@ -110,19 +120,19 @@ class KrakenFeed:
         if self._loop and self.connected:
             asyncio.run_coroutine_threadsafe(self._subscribe(sorted(add), sorted(drop)), self._loop)
 
-    def load_history(self, symbol: str, rows: list[tuple]) -> None:
+    def load_history(self, symbol: str, rows: list[tuple], interval: int) -> None:
         with self.lock:
-            c = self.candles.setdefault(symbol, {})
+            c = self.candles.setdefault((symbol, interval), {})
             for t, o, h, l, cl, v in rows:
                 c.setdefault(t, [o, h, l, cl, v])  # live data wins over history
 
-    def closed_candles(self, symbol: str) -> list[tuple]:
-        """Candles whose 5 minutes are over (by the clock, so quiet coins aren't missed)."""
+    def closed_candles(self, symbol: str, interval: int) -> list[tuple]:
+        """Candles whose time is over (by the clock, so quiet coins aren't missed)."""
         now = time.time()
         with self.lock:
-            c = self.candles.get(symbol, {})
-            keys = [k for k in sorted(c) if k + self.interval * 60 <= now]
-            return [(k, *c[k]) for k in keys[-200:]]
+            c = self.candles.get((symbol, interval), {})
+            keys = [k for k in sorted(c) if k + interval * 60 <= now]
+            return [(k, *c[k]) for k in keys[-300:]]
 
     def book(self, symbol: str) -> tuple[list, list]:
         with self.lock:
@@ -171,13 +181,13 @@ class KrakenFeed:
             chunk = add[i:i + 50]
             for params in ({"channel": "ticker", "symbol": chunk},
                            {"channel": "book", "symbol": chunk, "depth": self.depth},
-                           {"channel": "ohlc", "symbol": chunk, "interval": self.interval}):
+                           *({"channel": "ohlc", "symbol": chunk, "interval": iv} for iv in self.intervals)):
                 await ws.send(json.dumps({"method": "subscribe", "params": params}))
         for i in range(0, len(drop), 50):
             chunk = drop[i:i + 50]
             for params in ({"channel": "ticker", "symbol": chunk},
                            {"channel": "book", "symbol": chunk, "depth": self.depth},
-                           {"channel": "ohlc", "symbol": chunk, "interval": self.interval}):
+                           *({"channel": "ohlc", "symbol": chunk, "interval": iv} for iv in self.intervals)):
                 await ws.send(json.dumps({"method": "unsubscribe", "params": params}))
         if add:
             self.events.append((f"subscribed live data for {len(add)} coins", "cyan"))
@@ -212,8 +222,8 @@ class KrakenFeed:
                         keep = sorted(b[side], reverse=(side == "bids"))[:self.depth]
                         b[side] = {p: b[side][p] for p in keep}
                 elif ch == "ohlc":
-                    c = self.candles.setdefault(sym, {})
+                    c = self.candles.setdefault((sym, d.get("interval", self.intervals[0])), {})
                     c[_epoch(d["interval_begin"])] = [d["open"], d["high"], d["low"], d["close"], d["volume"]]
-                    if len(c) > 400:
-                        for k in sorted(c)[:-300]:
+                    if len(c) > 900:
+                        for k in sorted(c)[:-800]:
                             del c[k]

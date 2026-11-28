@@ -11,3 +11,4 @@ wheels/
 
 # paper wallet
 *.db
+data/

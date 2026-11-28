@@ -1,7 +1,43 @@
 # KRAKEN-BOT
 
-A crypto **day-trading paper bot** on live **Kraken** market data. Real order books, real Kraken
-fees, 100+ coins, fake money. No account or API key needed.
+**7 crypto trading bots competing on live Kraken data.** Real order books, real Kraken Pro fees
+(with automatic fee tiers), 130+ coins, fake money. No account or API key needed.
+
+```powershell
+uv run main.py tournament      # backtest all 7 bots on real Kraken history and rank them
+uv run main.py arena           # run all 7 live at once, with a leaderboard (Ctrl+C to stop)
+uv run main.py compare         # live paper results so far
+```
+
+## The bots
+| Bot | Candles | Idea |
+|---|---|---|
+| `day` | 5 min | breakout above the last hour's high on 1.5x volume, out within 2 hours |
+| `hourly` | 1 hour | breakout above the last day's high, out within 24 hours |
+| `dip` | 1 hour | mean reversion: buy a crash (RSI < 25, 2.5 std devs below average), sell at the average |
+| `risky` | 5 min | pump chaser: +3% in 15 min on 3x volume, 15% bets, wide stops |
+| `trend` | daily | Turtle trend following: buy a 20-day high, sell on a 10-day low |
+| `rotation` | daily | cross-sectional momentum: hold the 5 coins with the best 7-day return |
+| `btc-trend` | daily | BTC + ETH only, held while above their 50-day average, else cash |
+
+Not included, on purpose: market making (needs near-zero maker fees), funding-rate arbitrage and
+other futures strategies (not available in Canada), exchange arbitrage (won by professional firms
+in milliseconds).
+
+## Tournament (Nov 28, 2026; 133 coins; $1,000 each; real fees with auto tiers)
+| # | Bot | History | Trades | Fees | Max drop | Result | Per month | Just holding |
+|---|---|---|---|---|---|---|---|---|
+| 1 | **BTC-TREND** | 667 days | 30 | $263 | -32% | **+50.1%** | **+1.8%** | -43.4% |
+| 2 | TREND | 697 days | 307 | $348 | -83% | -40.5% | -2.2% | -34.2% |
+| 3 | ROTATION | 697 days | 763 | $798 | -93% | -82.9% | -7.3% | -34.2% |
+| 4 | DAY | 2 days | 10 | $8 | -1% | -0.6% | (too short) | -1.4% |
+| 5 | DIP | 29 days | 200 | $98 | -13% | -12.7% | -13.1% | -20.1% |
+| 6 | HOURLY | 28 days | 256 | $115 | -16% | -15.4% | -16.5% | -20.8% |
+| 7 | RISKY | 2 days | 51 | $82 | -10% | -10.1% | (too short) | -2.1% |
+
+**Only the slowest bot made money:** 30 trades in almost 2 years, sitting in cash through the
+crashes while BTC and ETH fell ~43%. Every faster bot lost to fees and a falling market. Caveats:
+30 trades is a small sample, and daily bots only see coins listed today (survivorship bias).
 
 ## Why paper first
 Kraken has no practice account for spot trading. So this bot reads Kraken's live data and fills
@@ -65,7 +101,7 @@ uv run main.py backtest    # both modes on the last 2.5 days of every coin, afte
 uv run main.py run         # live paper trading + dashboard (Ctrl+C to stop)
 uv run main.py run --mode maker   # same, with cheaper-fee limit orders
 uv run main.py report      # your paper results
-uv run main.py reset       # start over (new account: $1,000, or --balance on the next run)
+uv run main.py reset --bot day   # start one bot over (--bot all = every bot)
 ```
 
 ## First backtest (Nov 28, 2026; 132 coins, 2.5 days)
