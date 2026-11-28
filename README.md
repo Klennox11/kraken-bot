@@ -36,11 +36,24 @@ All Kraken USD coins with **24h volume >= $50k** and **spread <= 0.30%**, exclud
 - Spread and order-book depth: from the live order book
 - A round trip (buy + sell) costs about **0.8-1.0%**. Most short-term moves are smaller than that.
 
+## Two order modes
+| | TAKER (default) | MAKER (`--mode maker`) |
+|---|---|---|
+| Entry | market buy, filled at once | limit buy at the best bid, waits up to 10 min |
+| Entry fee | 0.40% + spread | 0.25%, no spread |
+| Take profit | market sell | resting limit sell at the target, 0.25% |
+| Stop loss / time limit | market sell, 0.40% + spread | market sell, 0.40% + spread (can't wait when losing) |
+| Catch | none | only filled if the price comes BACK down, so runners are missed |
+
+Fills are counted conservatively: a waiting buy only counts as filled once the price trades
+*below* it, and a waiting sell only once the price trades *above* it.
+
 ## Run it (Windows PowerShell)
 ```powershell
 uv run main.py scan        # which coins it will trade
-uv run main.py backtest    # strategy on the last 2.5 days of every coin, after costs
+uv run main.py backtest    # both modes on the last 2.5 days of every coin, after costs
 uv run main.py run         # live paper trading + dashboard (Ctrl+C to stop)
+uv run main.py run --mode maker   # same, with cheaper-fee limit orders
 uv run main.py report      # your paper results
 uv run main.py reset       # start over with $10,000
 ```
@@ -48,3 +61,17 @@ uv run main.py reset       # start over with $10,000
 ## First backtest (Nov 28, 2026; 132 coins, 2.5 days)
 63 trades: **+0.03% per trade before costs, -0.94% after.** The strategy finds moves, but Kraken's
 fees and spread eat all of them. The live paper run over several weeks is the real test.
+
+## Maker vs taker backtest (Nov 28, 2026; 133 coins, same signals)
+| | Taker | Maker |
+|---|---|---|
+| Trades | 54 | 49 (+6 missed) |
+| Avg move before costs | -0.04% | **-0.76%** |
+| Avg cost | -0.95% | -0.71% |
+| Avg result after costs | -1.00% | **-1.47%** |
+
+**Cheaper fees made it worse.** That's *adverse selection*: a waiting buy order after a breakout
+only fills if the price falls back, which mostly happens when the breakout is failing. The
+breakouts that kept going never came back to fill the order. Saving 0.25% in fees cost about 0.7%
+in worse trades. This is a well-known effect, and it's why "just use limit orders" doesn't fix a
+strategy that has no edge.

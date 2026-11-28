@@ -41,9 +41,20 @@ class Settings:
     daily_loss_limit: float = 0.03      # stop opening trades after a 3% loss today
     cooldown_min: int = 30              # wait 30 min before re-trading the same coin
 
+    # --- order mode
+    #   taker = market orders: always filled, pay the taker fee + cross the spread
+    #   maker = limit orders that wait in the book: cheaper fee, no spread, but only filled if
+    #           the price comes back to them (so some breakouts are missed). Stop losses and
+    #           time-limit exits are ALWAYS market orders - you can't wait when a trade goes wrong.
+    mode: str = "taker"
+    entry_timeout_candles: int = 2      # maker: cancel the buy order if not filled within 10 min
+
     # --- Kraken costs (Kraken Pro starting tier; check yours at pro.kraken.com > Fees)
     taker_fee_pct: float = 0.40         # market orders pay the taker fee
+    maker_fee_pct: float = 0.25         # resting limit orders pay the (lower) maker fee
     extra_slip_bps: float = 2.0         # backtest only: extra slippage on top of the spread
 
     def round_trip_cost_pct(self, spread_bps: float) -> float:
+        # Same filter in both modes (so they trade the same signals): losing trades exit with a
+        # market order, so the worst-case cost is the taker round trip.
         return 2 * self.taker_fee_pct + spread_bps / 100

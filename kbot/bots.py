@@ -28,7 +28,8 @@ class Board:
     warmed: set = field(default_factory=set)
     last_checked: dict = field(default_factory=dict)  # symbol -> last closed candle time evaluated
     cooldown: dict = field(default_factory=dict)      # symbol -> time we may trade it again
-    counts: dict = field(default_factory=lambda: dict(checks=0, signals=0, vetoed=0, buys=0))
+    pending: dict = field(default_factory=dict)       # maker mode: symbol -> waiting buy order
+    counts: dict = field(default_factory=lambda: dict(checks=0, signals=0, vetoed=0, buys=0, missed=0))
     started: float = field(default_factory=time.time)
 
     def log(self, bot: str, msg: str, style: str = "white") -> None:
@@ -118,12 +119,12 @@ def risk(sigs, mk: Market, acct: PaperAccount, s: Settings, b: Board) -> list[tu
         return []
     b.status["RISK"] = "checking"
     ok = []
-    held = {p["symbol"] for p in acct.positions()}
+    held = {p["symbol"] for p in acct.positions()} | set(b.pending)
     equity = acct.equity()
     for sym, sig in sorted(sigs, key=lambda x: -x[1]["vol_x"]):  # strongest volume first
         why = None
         if sym in held:
-            why = "already holding it"
+            why = "already holding it (or order waiting)"
         elif len(held) + len(ok) >= s.max_positions:
             why = f"max {s.max_positions} positions"
         elif acct.today_pnl() <= -s.daily_loss_limit * acct.start:
@@ -153,13 +154,24 @@ def risk(sigs, mk: Market, acct: PaperAccount, s: Settings, b: Board) -> list[tu
 
 
 def trade(approved, mk: Market, acct: PaperAccount, s: Settings, b: Board) -> None:
-    fee_rate = s.taker_fee_pct / 100
+    maker = s.mode == "maker"
+    fee_rate = (s.maker_fee_pct if maker else s.taker_fee_pct) / 100
     for sym, sig in approved:
-        _, asks = mk.feed.book(sym)
-        usd = min(acct.equity() * s.position_pct, acct.cash / (1 + fee_rate))
+        bids, asks = mk.feed.book(sym)
+        reserved = sum(o["usd"] * (1 + fee_rate) for o in b.pending.values())
+        usd = min(acct.equity() * s.position_pct, (acct.cash - reserved) / (1 + fee_rate))
         if usd < 10:
             b.log("TRADER", "not enough cash", "red")
             break
+        if maker:
+            if not bids:
+                continue
+            limit = bids[0][0]  # join the best bid: we pay no spread, but must wait for a seller
+            b.pending[sym] = {"limit": limit, "usd": usd, "sig": sig, "placed": time.time(),
+                              "expires": time.time() + s.entry_timeout_candles * s.interval * 60}
+            b.log("TRADER", f"ORDER {sym}: limit buy ${usd:,.0f} @ {limit:.6g}, waits up to "
+                            f"{s.entry_timeout_candles * s.interval} min", "cyan")
+            continue
         qty, spent, avg = walk_book(asks, usd=usd)
         if qty <= 0:
             continue
@@ -172,11 +184,38 @@ def trade(approved, mk: Market, acct: PaperAccount, s: Settings, b: Board) -> No
     guard(mk, acct, s, b)
 
 
+def check_pending(mk: Market, acct: PaperAccount, s: Settings, b: Board) -> None:
+    """Maker mode: a waiting buy fills only once the price trades BELOW our limit
+    (then every order at our price, including ours, has surely been filled)."""
+    now = time.time()
+    for sym, o in list(b.pending.items()):
+        bids, _ = mk.feed.book(sym)
+        if bids and bids[0][0] < o["limit"]:
+            fee = o["usd"] * s.maker_fee_pct / 100
+            stop, target = levels(o["limit"], o["sig"]["atr"], s)
+            acct.open(sym, o["usd"] / o["limit"], o["limit"], o["usd"], fee, stop, target, o["sig"]["atr"])
+            b.counts["buys"] += 1
+            del b.pending[sym]
+            b.log("TRADER", f"FILLED {sym} ${o['usd']:,.0f} @ {o['limit']:.6g} (maker fee ${fee:.2f})", "bold green")
+        elif now > o["expires"]:
+            del b.pending[sym]
+            b.counts["missed"] += 1
+            b.log("TRADER", f"MISSED {sym}: price never came back to {o['limit']:.6g}, order cancelled", "grey50")
+
+
 def guard(mk: Market, acct: PaperAccount, s: Settings, b: Board) -> None:
     """Watch open trades on the live bid price."""
+    if b.pending:
+        check_pending(mk, acct, s, b)
     pos = acct.positions()
-    mk._held = {p["symbol"] for p in pos}
-    b.status["TRADER"] = f"guarding {len(pos)}" if pos else "waiting"
+    mk._held = {p["symbol"] for p in pos} | set(b.pending)
+    st = []
+    if pos:
+        st.append(f"guarding {len(pos)}")
+    if b.pending:
+        st.append(f"{len(b.pending)} orders waiting")
+    b.status["TRADER"] = ", ".join(st) or "waiting"
+    maker = s.mode == "maker"
     fee_rate = s.taker_fee_pct / 100
     now = time.time()
     for p in pos:
@@ -185,16 +224,26 @@ def guard(mk: Market, acct: PaperAccount, s: Settings, b: Board) -> None:
         if not bids or not q:
             continue
         bid = bids[0][0]
+        _, asks = mk.feed.book(p["symbol"])
         acct.update(p["symbol"], last=bid)
         reason = None
         if bid <= p["stop"]:
             reason = "break-even stop" if p["breakeven"] else "stop loss"
-        elif bid >= p["target"]:
+        elif maker and asks and asks[0][0] > p["target"]:
+            # our resting sell limit at the target: price traded through it, so we were filled there
+            got = p["qty"] * p["target"]
+            fee = got * s.maker_fee_pct / 100
+            pnl = acct.close(p, got, p["target"], fee, "take profit")
+            b.cooldown[p["symbol"]] = now + s.cooldown_min * 60
+            b.log("TRADER", f"SELL {p['symbol']}: take profit (maker) -> P&L ${pnl:+,.2f}",
+                  "bold green" if pnl > 0 else "bold red")
+            continue
+        elif not maker and bid >= p["target"]:
             reason = "take profit"
         elif now - p["opened"] >= s.max_hold_candles * s.interval * 60:
             reason = "time limit"
         elif not p["breakeven"] and bid >= p["entry"] + s.breakeven_at_atr * p["atr"]:
-            be = p["entry"] * (1 + 2 * fee_rate)
+            be = p["entry"] * (1 + fee_rate + (s.maker_fee_pct if maker else s.taker_fee_pct) / 100)
             acct.update(p["symbol"], stop=max(p["stop"], be), breakeven=1)
             b.log("TRADER", f"{p['symbol']} up 1 ATR: stop moved to break-even", "cyan")
         if reason:

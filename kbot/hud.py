@@ -44,7 +44,10 @@ def render(acct: PaperAccount, mk: Market, b: Board, s: Settings, eq_hist: list[
     stat.append("P&L ", DIM)
     stat.append(f"{'▲' if up else '▼'} ${abs(pnl):,.2f} ({pnl / acct.start:+.2%})   ", f"bold {GREEN if up else RED}")
     stat.append("FEES PAID ", DIM)
-    stat.append(f"${acct.fees:,.2f}\n", AMBER)
+    stat.append(f"${acct.fees:,.2f}   ", AMBER)
+    stat.append("MODE ", DIM)
+    stat.append(f"MAKER {s.maker_fee_pct:.2f}%\n" if s.mode == "maker" else f"TAKER {s.taker_fee_pct:.2f}%\n",
+                f"bold {GREEN if s.mode == 'maker' else CYAN}")
     stat.append("SLOTS ", DIM)
     stat.append_text(gauge(len(pos) / s.max_positions, 10, CYAN))
     stat.append(f" {len(pos)}/{s.max_positions}   WINS ", DIM)
@@ -55,6 +58,8 @@ def render(acct: PaperAccount, mk: Market, b: Board, s: Settings, eq_hist: list[
     stat.append(f"{c['checks']:,} checks ► {c['signals']} signals ► ", WHITE)
     stat.append(f"{c['vetoed']} vetoed ", RED)
     stat.append(f"► {c['buys']} buys", f"bold {GREEN}")
+    if s.mode == "maker":
+        stat.append(f"   {c['missed']} missed", AMBER)
 
     if pos:
         items = [(p["symbol"].split("/")[0], f"${px(p['last'])}", (p["last"] / p["entry"] - 1) * 100) for p in pos]
@@ -88,7 +93,12 @@ def render(acct: PaperAccount, mk: Market, b: Board, s: Settings, eq_hist: list[
                     Text(f"{'▲' if chg >= 0 else '▼'}{abs(chg):.2f}%", GREEN if chg >= 0 else RED),
                     Text(px(p["stop"]), CYAN if p["breakeven"] else RED), Text(px(p["target"]), GREEN),
                     f"{(time.time() - p['opened']) / 60:.0f}m")
-    if not pos:
+    for sym, o in list(b.pending.items()):
+        q = mk.feed.quote(sym)
+        tbl.add_row(Text(sym.split("/")[0], AMBER), Text(f"limit {px(o['limit'])}", AMBER),
+                    px(q["bid"]) if q else "-", Text("waiting", AMBER), "", "",
+                    f"{max(0, o['expires'] - time.time()) / 60:.0f}m left")
+    if not pos and not b.pending:
         tbl.add_row(Text("none yet", DIM), *[""] * 6)
 
     tr = Text()
