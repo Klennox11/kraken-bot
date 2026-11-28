@@ -147,7 +147,7 @@ def cmd_backtest(a) -> None:
 
 
 def cmd_run(a) -> None:
-    from kbot.bots import Board, Market, risk, strategy, trade
+    from kbot.bots import Board, Market, guard, risk, strategy, trade
     from kbot.hud import render
     from kbot.paper import PaperAccount
     s = settings(a)
@@ -165,10 +165,12 @@ def cmd_run(a) -> None:
                     if now - last["universe"] >= s.universe_refresh_s:
                         last["universe"] = now
                         mk.refresh_universe()
-                    if now - last["strat"] >= 2:
+                    if now - last["strat"] >= 1:  # look for newly closed candles every second
                         last["strat"] = now
                         approved = risk(strategy(mk, s, b), mk, acct, s, b)
                         trade(approved, mk, acct, s, b)
+                    else:
+                        guard(mk, acct, s, b)  # stops / targets / waiting orders: 4x per second
                 except Exception as e:
                     b.log("MARKET", f"error: {type(e).__name__}: {str(e)[:70]}", "red")
                     last["universe"] = min(last["universe"], now - s.universe_refresh_s + 30)  # retry soon
