@@ -55,7 +55,7 @@ uv run main.py backtest    # both modes on the last 2.5 days of every coin, afte
 uv run main.py run         # live paper trading + dashboard (Ctrl+C to stop)
 uv run main.py run --mode maker   # same, with cheaper-fee limit orders
 uv run main.py report      # your paper results
-uv run main.py reset       # start over with $10,000
+uv run main.py reset       # start over (new account: $1,000, or --balance on the next run)
 ```
 
 ## First backtest (Nov 28, 2026; 132 coins, 2.5 days)

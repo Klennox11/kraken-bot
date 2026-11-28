@@ -32,6 +32,8 @@ def settings(a) -> Settings:
         s.maker_fee_pct = a.maker_fee
     if getattr(a, "mode", None):
         s.mode = a.mode
+    if getattr(a, "balance", None):
+        s.start_balance = a.balance
     return s
 
 
@@ -206,8 +208,8 @@ def cmd_report(a) -> None:
 
 def cmd_reset(a) -> None:
     from kbot.paper import PaperAccount
-    PaperAccount(Settings().start_balance).reset()
-    console.print(f"[bold {GREEN}]Paper account wiped. Next run starts with $10,000.[/]")
+    PaperAccount(Settings().start_balance).reset()  # next 'run' creates a new account with --balance (default 1000)
+    console.print(f"[bold {GREEN}]Paper account wiped. Next run starts fresh.[/]")
 
 
 def main() -> None:
@@ -230,6 +232,7 @@ def main() -> None:
     r = sub.add_parser("run", help="live paper trading + dashboard")
     coin_args(r)
     r.add_argument("--minutes", type=float, help="stop after N minutes")
+    r.add_argument("--balance", type=float, help="starting fake balance for a NEW account (default 1000)")
     r.add_argument("--mode", choices=["taker", "maker"], default="taker",
                    help="taker = market orders (default); maker = cheaper-fee limit orders")
     r.set_defaults(func=cmd_run)

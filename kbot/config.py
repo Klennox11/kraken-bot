@@ -10,7 +10,7 @@ NOT_TRADED = {"USDT", "USDC", "DAI", "PYUSD", "USDG", "USDE", "RLUSD", "TUSD", "
 @dataclass
 class Settings:
     # --- account (fake money)
-    start_balance: float = 10_000.0
+    start_balance: float = 1_000.0
     position_pct: float = 0.05          # each trade uses 5% of equity
     max_positions: int = 10
 
