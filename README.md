@@ -1,0 +1,50 @@
+# KRAKEN-BOT
+
+A crypto **day-trading paper bot** on live **Kraken** market data. Real order books, real Kraken
+fees, 100+ coins, fake money. No account or API key needed.
+
+## Why paper first
+Kraken has no practice account for spot trading. So this bot reads Kraken's live data and fills
+every pretend order the way Kraken really would: by walking the live order book (big orders get
+worse prices) and charging Kraken's taker fee. If the results are good after a few weeks, the
+next step is a tiny real-money test.
+
+## The 4 bots
+| Bot | Job |
+|---|---|
+| **MARKET** | Scans every Kraken USD coin every 5 min, streams live ticker + order book + 5-min candles over WebSocket for the tradable ones, downloads candle history |
+| **STRATEGY** | Each time a 5-min candle closes, checks every coin for a **volume breakout** |
+| **RISK** | Vetoes: max 10 trades open, 3% daily loss limit, 30-min cooldown per coin, order book too thin, spread too wide, feed down |
+| **TRADER** | Buys by walking the live order book; guards open trades on the live bid: stop loss, take profit, break-even stop, 2-hour time limit |
+
+## The strategy: volume breakout (5-minute candles)
+Buy when **all** are true on a just-closed candle:
+1. Price closes above the highest high of the last hour (breakout)
+2. Price is above its 50-candle average (uptrend)
+3. Volume is at least 1.5x normal (real buying)
+4. The coin's typical candle size (ATR) is at least the round-trip cost (fees + spread), so a win can pay for itself
+
+Exit: stop loss 1 ATR below entry, take profit 2 ATR above, stop moves to break-even after +1 ATR,
+and every trade closes within 2 hours (a day trade).
+
+## Which coins
+All Kraken USD coins with **24h volume >= $50k** and **spread <= 0.30%**, excluding stablecoins
+(about 130 coins). Change it with `--min-volume` and `--max-spread`.
+
+## Costs
+- Kraken Pro taker fee: **0.40%** per trade at the starting tier (`--fee` to set yours; see pro.kraken.com > Fees)
+- Spread and order-book depth: from the live order book
+- A round trip (buy + sell) costs about **0.8-1.0%**. Most short-term moves are smaller than that.
+
+## Run it (Windows PowerShell)
+```powershell
+uv run main.py scan        # which coins it will trade
+uv run main.py backtest    # strategy on the last 2.5 days of every coin, after costs
+uv run main.py run         # live paper trading + dashboard (Ctrl+C to stop)
+uv run main.py report      # your paper results
+uv run main.py reset       # start over with $10,000
+```
+
+## First backtest (Nov 28, 2026; 132 coins, 2.5 days)
+63 trades: **+0.03% per trade before costs, -0.94% after.** The strategy finds moves, but Kraken's
+fees and spread eat all of them. The live paper run over several weeks is the real test.

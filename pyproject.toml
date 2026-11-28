@@ -1,0 +1,11 @@
+[project]
+name = "kraken-bot"
+version = "0.1.0"
+description = "Kraken crypto day-trading paper bot: live order books, real fees, 100+ coins, neon terminal HUD"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.29.0",
+    "rich>=15.0.0",
+    "websockets>=17.4",
+]
