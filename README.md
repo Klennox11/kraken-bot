@@ -109,6 +109,12 @@ bots), and the fixed version's volatility brake trades too often to survive cost
 5/5: crypto momentum profits come from a few big months. LOTTERY stays in the arena only as a
 labelled wildcard.
 
+## Round 4: hunting for +350% in BOTH the last 12 and 23.5 months, passing every rule
+115 new designs (double confirmation, conviction sizing, robust CRAZY averaged over 9 settings,
+market-breadth filter). None reached +350% in the last 12 months (best +125%) and none passed all 5
+trust rules (best "without best 2 months": +17%). The best new one (breadth filter: +118% / +567%,
+4/5) did not beat CRAZY (+156% / +434%, 4/5), so the lineup is unchanged.
+
 ## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
 | Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

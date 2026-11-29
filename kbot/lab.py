@@ -518,7 +518,9 @@ def weights_for(m: Market, spec: dict) -> np.ndarray:
         return _rotate(m, score_of(m, spec["score"], spec["lookback"]), spec["top"], spec.get("reb", 1),
                        spec["filt"], spec["univ"], trail=spec.get("trail", 0.0))
     if k == "regime":
-        return w_regime(m, spec["mom"], spec["rsi"], spec["filt"])
+        return w_regime(m, spec["mom"], spec["rsi"], spec["filt"], spec.get("breadth", 0.0))
+    if k == "conviction":
+        return w_conviction(m, spec["lookback"], spec["univ"], spec["filt"], spec["ratio"], spec.get("rsi"))
     if k == "crash":
         return w_crash(m, spec["coin"], spec["drop"], spec["rebound"], spec["max_days"])
     if k == "reversal":
@@ -611,6 +613,11 @@ def score_of(m: Market, kind: str, lb: int = 30) -> np.ndarray:
             ranks.append(np.where(np.isfinite(r), rk, np.nan))
         avg = np.nanmean(ranks, axis=0)
         return np.where(ret(C, 30) > 0, avg + 1, np.nan)
+    if kind.startswith("confirm"):  # 30-day run, but only for coins also in the top K by 7-day run
+        k = int(kind[7:] or 5)
+        r7 = np.where(np.isfinite(ret(C, 7)), ret(C, 7), -np.inf)
+        rank = np.argsort(np.argsort(-r7, axis=1), axis=1)
+        return np.where(rank < k, ret(C, lb), np.nan)
     if kind.startswith("timed_"):   # e.g. "timed_ret": base score, but only if also up over the last 3 bars
         base = score_of(m, kind[6:], lb)
         return np.where(ret(C, 3) > 0, base, np.nan)
@@ -621,9 +628,21 @@ def score_of(m: Market, kind: str, lb: int = 30) -> np.ndarray:
     raise ValueError(kind)
 
 
-def w_regime(m: Market, mom: dict, rsi_spec: dict, filt=100):
-    """Momentum while BTC is above its average; the RSI dip-buyer while it's below (never idle)."""
-    up = _btc_up(m, filt)[:, None]
+def breadth_up(m: Market, need: float, univ="top30") -> np.ndarray:
+    """True on days when at least `need` (e.g. 0.6) of the liquid coins are above their 20-day average."""
+    mask = universe(m, univ)
+    above = (m.C > sma(m.C, 20)) & mask
+    with np.errstate(all="ignore"):
+        return above.sum(axis=1) / np.maximum(mask.sum(axis=1), 1) >= need
+
+
+def w_regime(m: Market, mom: dict, rsi_spec: dict, filt=100, breadth=0.0):
+    """Momentum while BTC is above its average (and, if breadth>0, enough coins are rising);
+    the RSI dip-buyer otherwise (never idle)."""
+    up = _btc_up(m, filt)
+    if breadth:
+        up = up & breadth_up(m, breadth)
+    up = up[:, None]
     wm = weights_for(m, dict(mom, filt=0))
     wr = weights_for(m, rsi_spec)
     return np.where(up, wm, wr)
@@ -761,3 +780,22 @@ def w_ensemble(m: Market, lookbacks=(3, 7, 14, 30), top=2, univ="top30", buffer=
         with np.errstate(all="ignore"):
             W = W * np.nan_to_num(np.clip(vol_brake / vol, 0, 1), nan=1.0)[:, None]
     return W
+
+
+
+def w_conviction(m: Market, lookback=30, univ="top30", filt=50, ratio=1.5, rsi_spec=None):
+    """Conviction sizing: 100% in the leader when its run is `ratio`x the runner-up's, else split
+    across the top 3. RSI dip-buying when BTC is below its `filt`-day average."""
+    r = np.where(universe(m, univ), ret(m.C, lookback), np.nan)
+    W = np.zeros_like(m.C)
+    for i in range(len(m.C)):
+        row = r[i]
+        ok = np.isfinite(row) & (row > 0)
+        order = [j for j in np.argsort(-np.where(ok, row, -np.inf)) if ok[j]][:3]
+        if not order:
+            continue
+        if len(order) == 1 or row[order[0]] >= ratio * row[order[1]]:
+            W[i, order[0]] = 1.0
+        else:
+            W[i, order] = 1 / len(order)
+    return np.where(_btc_up(m, filt)[:, None], W, weights_for(m, rsi_spec) if rsi_spec else 0)
