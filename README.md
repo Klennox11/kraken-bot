@@ -5,7 +5,7 @@ honestly.** Real order books, real Kraken Pro fee tiers, 130+ coins, fake money.
 API key needed.
 
 ```powershell
-.\run_arena.ps1                # the 10 best bots, live for weeks/months, auto-restarts if it ever stops
+.\run_arena.ps1                # the top 6 bots + LOTTERY, live for weeks/months, auto-restarts
 uv run main.py arena           # same, without auto-restart (Ctrl+C to stop)
 uv run main.py tournament      # backtest bots on real Kraken history and rank them
 uv run main.py history         # 13-year, year-by-year check (weekly candles)
@@ -54,6 +54,40 @@ on-chain and sentiment data (not on Kraken), the 4-year halving cycle (only 3 cy
 
 The arena runs these 6 + blend-5, momentum, rsi-revert and btc-trend, with a HOLD BTC
 benchmark row. Every bot saves its value every 10 minutes, so charts and stats survive restarts.
+
+## Final ranking (Nov 28, 2026): last 12 months + full 23.5 months, daily, real Kraken fee tiers
+| # | Bot | Last 12 mo | Full 23.5 mo | 23.5 mo per year | Average per year | Max drop |
+|---|---|---|---|---|---|---|
+| 1 | regime-max | +108% | +687% | +185% | **+147%** | -49% |
+| 2 | **crazy** | **+156%** | +434% | +134% | +145% | -44% |
+| 3 | vs-btc | +155% | +306% | +104% | +129% | -53% |
+| 4 | regime | +114% | +328% | +109% | +112% | -37% |
+| 5 | super-blend | +94% | +241% | +86% | +90% | **-25%** |
+| 6 | volume-mom | +76% | +304% | +103% | +90% | -39% |
+| 7 | momentum | +50% | +405% | +128% | +89% | -48% |
+| - | HOLD BTC | -34% | -41% | -23% | -29% | -53% |
+
+**CRAZY** came from a 3,024-variant aggressive search for 20%+ a month. Nothing reached 20%: the
+best of all 3,024 (even ones failing the checks) was ~11.2% a month. CRAZY (~11.1% a month, passes
+all checks): all-in on the strongest of the 30 most-traded coins by 30-day run, 25% trailing stop,
+RSI dip-buying when BTC is below its 50-day average. The top 6 above run in the arena.
+
+## Round 3: hunting for 500% a year (5,888 daily + 1,080 four-hour variants)
+26 daily variants show 500%+ a year AND pass the 4 checks. Almost all are one recipe (**LOTTERY**):
+all-in on the coin with the biggest 3-day rise among the 100 most traded, 10% trailing stop, only
+while BTC is above its 20-day average. Best: +1,219%/yr (+4,826% total). Robustness tests:
+
+| Test | Result |
+|---|---|
+| Max drop | **-86%** ($1,000 -> ~$140 at the worst point) |
+| Without its best month (Sep 2026: +612%) | +592% total |
+| Without its best 2 months | **+87%** total |
+| 3-day lookback / 4-day / 5-day | +4,826% / **+82%** / **-53%** (a knife edge) |
+| Trades cost 1% more (thin small coins) | **-59%** |
+
+Verdict: it fits the past, it is not a reliable edge. It runs in the arena as a labelled wildcard
+so live results can settle it. The 4-hour search (only ~4 months of data) looked great in training
+(+406%) but made +10% in its unseen test period, so nothing from it was added.
 
 ## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
 | Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |

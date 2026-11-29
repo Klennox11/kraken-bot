@@ -11,7 +11,7 @@
 
 Bots: day, hourly, dip, risky, trend, rotation, btc-trend,
       strategy-lab winners: momentum, momentum-2, momentum-20, rsi-revert, blend, blend-5,
-      round 2: super-blend, regime, regime-max, vs-btc, volume-mom, trailing
+      round 2: super-blend, regime, regime-max, vs-btc, volume-mom, trailing, crazy, lottery
     uv run main.py lab --months          test ~1,100 strategy variants with honesty checks
     uv run main.py history               13-year weekly check of the lab winners, year by year
 """
@@ -469,6 +469,9 @@ def cmd_reset(a) -> None:
     from kbot.paper import PaperAccount, db_for
     for n in (PROFILES if a.bot == "all" else [a.bot]):
         PaperAccount(Settings().start_balance, db_for(n)).reset()
+    if a.bot == "all":  # also restart the HOLD BTC benchmark
+        from kbot.paper import ROOT
+        (ROOT / "arena_benchmark.json").unlink(missing_ok=True)
     console.print(f"[bold {GREEN}]Wiped: {a.bot}. Next run starts fresh at $1,000.[/]")
 
 
@@ -517,7 +520,7 @@ def main() -> None:
     x = sub.add_parser("arena", help="ALL bots live at once with a leaderboard")
     common(x, one_bot=False)
     x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
-    x.add_argument("--all", action="store_true", help="every bot (default: the 10 best)")
+    x.add_argument("--all", action="store_true", help="every bot (default: the top 6 + lottery)")
     x.add_argument("--minutes", type=float, help="stop after N minutes")
     x.set_defaults(func=cmd_arena)
     sub.add_parser("compare", help="live paper results of every bot").set_defaults(func=cmd_compare)

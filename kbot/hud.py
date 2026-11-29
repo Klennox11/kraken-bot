@@ -18,7 +18,7 @@ BOT_COLORS = {"day": CYAN, "hourly": "#5fafff", "dip": "#af87ff", "risky": RED, 
               "rotation": AMBER, "btc-trend": "#ffd75f", "momentum": "#ff5fd7", "momentum-2": "#ff87af",
               "momentum-20": "#d787ff", "rsi-revert": "#5fffd7", "blend": "#87ff5f", "blend-5": "#afff00",
               "super-blend": "#00ff87", "regime": "#00d7ff", "regime-max": "#5f87ff", "vs-btc": "#ffaf00",
-              "volume-mom": "#ff875f", "trailing": "#d7ff5f"}
+              "volume-mom": "#ff875f", "trailing": "#d7ff5f", "crazy": "#ff0087", "lottery": "#ffff00"}
 
 
 def px(v: float) -> str:

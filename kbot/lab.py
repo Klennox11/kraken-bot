@@ -578,6 +578,11 @@ def score_of(m: Market, kind: str, lb: int = 30) -> np.ndarray:
     C, H, V = m.C, m.H, m.V
     if kind == "ret":
         return ret(C, lb)
+    if kind == "riskadj":     # return per unit of volatility: steadier climbers rank higher
+        vol = rolling(np.diff(np.log(C), axis=0, prepend=np.nan), lb, np.nanstd)
+        r = ret(C, lb)
+        with np.errstate(all="ignore"):
+            return np.where(r > 0, r / vol, np.nan)
     if kind == "accel":       # recent half of the window beat the older half: the rise is speeding up
         h = max(2, lb // 2)
         r_new = ret(C, h)
@@ -603,6 +608,9 @@ def score_of(m: Market, kind: str, lb: int = 30) -> np.ndarray:
             ranks.append(np.where(np.isfinite(r), rk, np.nan))
         avg = np.nanmean(ranks, axis=0)
         return np.where(ret(C, 30) > 0, avg + 1, np.nan)
+    if kind.startswith("timed_"):   # e.g. "timed_ret": base score, but only if also up over the last 3 bars
+        base = score_of(m, kind[6:], lb)
+        return np.where(ret(C, 3) > 0, base, np.nan)
     if kind == "newlisting":  # momentum, but only coins listed in the last ~6 months
         first = np.argmax(np.isfinite(C), axis=0)
         age = np.arange(len(C))[:, None] - first[None, :]

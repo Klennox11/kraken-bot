@@ -98,14 +98,31 @@ PROFILES = {
                      lab=dict(kind="score_rotation", score="ret", top=2, lookback=30, filt=100, univ="top30",
                               trail=0.25)),
 }
+# CRAZY: closest to 20%/month that still passes every check (~11%/month in the backtest).
+# All-in on the single strongest coin of the 30 most traded (30-day run), sold if it falls 25%
+# from its peak; when BTC drops below its 50-day average, switch to RSI dip-buying instead.
+PROFILES["crazy"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=20,
+                         lab=dict(kind="regime", filt=50,
+                                  mom=dict(kind="score_rotation", score="ret", top=1, lookback=30, filt=0,
+                                           univ="top30", trail=0.25),
+                                  rsi=dict(kind="rsi", univ="top20", buy_below=25, sell_above=70)))
+# LOTTERY (round 3): the 500%+/year backtest. All-in on the coin with the biggest 3-day rise among
+# the 100 most traded, 10% trailing stop, only while BTC > 20-day average, else RSI dip-buying.
+# Passes the 4 checks but FAILS robustness: 3-day lookback = +4,826%, 4-day = +82%, 5-day = -53%;
+# without its best 2 months +87%; 1% worse fills per trade turn it to -59%. Max drop -86%.
+PROFILES["lottery"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=20,
+                           lab=dict(kind="regime", filt=20,
+                                    mom=dict(kind="score_rotation", score="ret", top=1, lookback=3, filt=0,
+                                             univ="top100", trail=0.10),
+                                    rsi=dict(kind="rsi", univ="top20", buy_below=25, sell_above=70)))
 PROFILES["super-blend"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=30,
                                lab=dict(kind="blend", parts=[PROFILES[k]["lab"] for k in
                                                              ("regime", "vs-btc", "volume-mom", "trailing")]
                                         + [PROFILES["rsi-revert"]["lab"]]))
 
-# the arena's default lineup: the 10 best
-ARENA_DEFAULT = ["super-blend", "regime", "regime-max", "vs-btc", "volume-mom", "trailing",
-                 "blend-5", "momentum", "rsi-revert", "btc-trend"]
+# the arena's default lineup: the top 6 by the average of last-12-months return and
+# full-23.5-months yearly return (Nov 28, 2026, real Kraken fee tiers), plus the LOTTERY wildcard
+ARENA_DEFAULT = ["regime-max", "crazy", "vs-btc", "regime", "super-blend", "volume-mom", "lottery"]
 
 
 @dataclass
@@ -206,7 +223,10 @@ class Settings:
         if k == "blend":
             return f"daily, equal blend of {len(spec['parts'])} lab strategies"
         if k == "regime":
-            return (f"daily, BTC>{spec['filt']}d: top {spec['mom']['top']} momentum; else RSI dip-buying")
+            trail = spec["mom"].get("trail")
+            mom = spec["mom"]
+            return (f"daily, BTC>{spec['filt']}d: best {mom['top']} of {mom['univ']} by {mom['lookback']}d run"
+                    f"{f', {trail:.0%} trail' if trail else ''}; else RSI dip-buying")
         if k == "score_rotation":
             name = {"vsbtc": "beat-BTC", "volsurge": "volume-surge", "ret": "plain"}.get(spec["score"], spec["score"])
             return (f"daily, best {spec['top']} {name} momentum {spec['lookback']}d, "
