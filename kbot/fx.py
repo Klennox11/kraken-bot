@@ -100,7 +100,7 @@ def tape(items: list[tuple[str, object, float]], width: int) -> Text:
     full = Text()
     for _ in range(reps):
         full.append_text(seg)
-    off = int(time.time() * 4) % len(plain)
+    off = int(time.time() * 10) % len(plain)  # 10 characters per second
     return full[off:off + width]
 
 

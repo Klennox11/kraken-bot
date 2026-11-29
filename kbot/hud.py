@@ -205,7 +205,7 @@ import os as _os
 import sys as _sys
 
 FANCY = _sys.platform != "win32" or "WT_SESSION" in _os.environ  # old PowerShell can't draw ▁▂▃ bars
-SPARK = "▁▂▃▄▅▆▇█" if FANCY else "_.-~=+*#"
+SPARK = "▁▂▃▄▅▆▇█" if FANCY else "·░▒▓█"  # shade blocks draw fine in the old PowerShell window
 STYLE_TAG = {}
 for _n in ("regime-max", "crazy", "vs-btc", "regime", "volume-mom", "momentum", "momentum-2", "momentum-20", "trailing"):
     STYLE_TAG[_n] = ("AGGRESSIVE", "#ff5f87")
@@ -220,11 +220,13 @@ TRADE_WORDS = ("BUY", "SELL", "TARGET", "FILLED", "MISSED", "30-day", "skip")
 
 def _spark(vals: list[float], width: int = 12) -> Text:
     if len(vals) < 2:
-        return Text("·" * width, "grey30")
+        return Text("─" * width, "grey30")
     idx = [int(i * (len(vals) - 1) / max(1, width - 1)) for i in range(width)]
     pts = [vals[i] for i in idx]
     lo, hi = min(pts), max(pts)
-    span = (hi - lo) or 1
+    if hi - lo < max(abs(hi), 1) * 0.001:  # flat (less than 0.1% movement): draw a flat line
+        return Text("─" * width, "grey50")
+    span = hi - lo
     col = GREEN if pts[-1] >= pts[0] else RED
     return Text("".join(SPARK[int((p - lo) / span * (len(SPARK) - 1))] for p in pts), col)
 
@@ -250,7 +252,12 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     now = time.time()
 
     # ---- header
-    title = Text.assemble(banner("ARENA"), "\n", (f"{len(bots)} BOTS // REAL KRAKEN DATA", f"bold {GREEN}"))
+    nxt = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    left = int((nxt - datetime.now(timezone.utc)).total_seconds())
+    title = Text.assemble(banner("ARENA"), "\n", (f"{len(bots)} BOTS // REAL KRAKEN DATA\n", f"bold {GREEN}"),
+                          ("NEXT TRADE ", "grey50"),
+                          (f"{left // 3600:02d}:{left // 60 % 60:02d}:{left % 60:02d}",
+                           f"bold {AMBER}" if left > 600 else ("bold #ff0000" if int(now * 2) % 2 else f"bold {AMBER}")))
     status = _market_status(mk)
     total_start = sum(b.acct.start for b in bots)
     total_eq = sum(eq for eq, _ in rows)
@@ -325,7 +332,9 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
         spot.append(f"{'♦' if rank == 0 else ' '}{rank + 1} {bot.s.bot.upper():<12}", f"bold {BOT_COLORS.get(bot.s.bot, WHITE)}")
         spot.append(f" ${eq:,.2f} ", WHITE)
         spot.append(f"{pnl / bot.acct.start:+.2%}\n", GREEN if pnl >= 0 else RED)
-        spot.append_text(chart(bot.b.eq_hist + [eq], max(10, W // 4 - 16), max(1, per - 1)))
+        spot.append_text(_holdings(bot))
+        spot.append("\n")
+        spot.append_text(chart(bot.b.eq_hist + [eq], max(10, W // 4 - 16), max(1, per - 2)))
         if rank < 2:
             spot.append("\n")
 

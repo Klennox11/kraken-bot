@@ -475,8 +475,9 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> 
         bot.refresh_stats()
     stop_at = time.time() + minutes * 60 if minutes else None
     view = (lambda: render_arena(bots, mk)) if arena else (lambda: render(bots[0], mk))
-    # screen=True draws on a separate full screen and refreshes once a second: no flicker on Windows
-    with Live(console=console, refresh_per_second=1, get_renderable=view, screen=True):
+    # screen=True draws on a separate full screen (no flicker on Windows); 4 refreshes a second keeps
+    # the ticker tape moving smoothly
+    with Live(console=console, refresh_per_second=4, get_renderable=view, screen=True):
         try:
             while stop_at is None or time.time() < stop_at:
                 now = time.time()
