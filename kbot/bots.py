@@ -438,9 +438,12 @@ def explain_all(bots: list["Bot"], mk: Market) -> None:
 
     for bot in bots:
         s = bot.s
-        if s.strategy != "lab":
+        if s.strategy == "sma":  # BTC-TREND: same rule expressed as a lab spec, so it can explain itself
+            spec = dict(kind="sma", univ="BTC+ETH", n=s.sma_len)
+        elif s.strategy != "lab":
             continue
-        spec = s.lab
+        else:
+            spec = s.lab
         k = spec["kind"]
         try:
             row = weights_for(m, spec)[-1]

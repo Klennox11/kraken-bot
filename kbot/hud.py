@@ -243,7 +243,7 @@ def _short_holding(bot: Bot) -> Text:
     return t
 
 
-def render_arena(bots: list[Bot], mk: Market) -> Layout:
+def render_arena_classic(bots: list[Bot], mk: Market) -> Layout:
     W, H = console.size.width, console.size.height
     _drain_feed_events(mk)
     rows = sorted(((bot.acct.equity(), bot) for bot in bots), key=lambda r: -r[0])
@@ -393,4 +393,152 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     lay["bottom"]["right"].split_column(
         Layout(hud_panel(think, "BOT THOUGHTS · IF THE DAY ENDED NOW", subtitle=think_sub)),
         Layout(hud_panel(_log_text(mk.b.logs["MARKET"], market_h - 2), "MARKET FEED"), size=market_h))
+    return lay
+
+
+
+# ---------------------------------------------------------------- arena v3: one clean card per bot
+GOLD, MUTED = "#ffd700", "grey50"
+
+
+def _money(v: float, pct: float) -> Text:
+    up = v >= 0
+    return Text(f"{'▲' if up else '▼'}{abs(pct):.2%}", f"bold {GREEN if up else RED}")
+
+
+def _card(bot: Bot, rank: int, eq: float, leader: bool, width: int, height: int) -> Panel:
+    s, b, acct = bot.s, bot.b, bot.acct
+    pnl = eq - acct.start
+    tag = STYLE_TAG.get(s.bot, ("", WHITE))[0]
+    body = Text()
+    # mode line (from BOT THOUGHTS)
+    mode_line = b.thoughts[0] if b.thoughts else "thinking..."
+    mode = mode_line.split(" ")[0]
+    body.append(f"{tag} · ", MUTED)
+    body.append(mode, f"bold {GREEN if mode in ('MOMENTUM', 'TRADING', 'HOLD') else WHITE}")
+    body.append(" " + " ".join(mode_line.split()[1:])[: max(10, width - len(tag) - len(mode) - 8)] + "\n", MUTED)
+    # mini chart
+    chart_h = min(4, max(0, height - 8))
+    if chart_h:
+        body.append_text(chart(b.eq_hist + [eq], max(10, width - 14), chart_h))
+        body.append("\n")
+    # holdings
+    pos = sorted(acct.positions(), key=lambda p: -p["qty"] * p["last"])
+    body.append("holds  ", MUTED)
+    if pos:
+        for p in pos[:4]:
+            chg = p["last"] / p["entry"] - 1
+            body.append(f"{p['symbol'].split('/')[0]} {p['qty'] * p['last'] / eq:.0%}", f"bold {WHITE}")
+            body.append(f"{'▲' if chg >= 0 else '▼'} ", GREEN if chg >= 0 else RED)
+        if len(pos) > 4:
+            body.append(f"+{len(pos) - 4}", MUTED)
+    else:
+        body.append("nothing (cash)", MUTED)
+    body.append("\n")
+    st = b.stats
+    body.append(f"cash {acct.cash / eq:.0%} · fees ${acct.fees:,.2f} · 7d ", MUTED)
+    d7 = st.get("d7", 0)
+    body.append(f"{d7:+.1%}", GREEN if d7 >= 0 else RED)
+    body.append(f" · max drop {st.get('maxdd', 0):.1%}\n", MUTED)
+    # tonight's plan
+    act = b.thoughts[1] if len(b.thoughts) > 1 else ""
+    act = act.replace("→ if the day ended now: ", "").replace("→ ", "")
+    busy = "SELL" in act or "BUY" in act
+    body.append("tonight → ", f"bold {CYAN}")
+    body.append((act or "waiting for the first thoughts")[: width - 16] + "\n", WHITE if busy else MUTED)
+    # last trade
+    last = next((e for e in reversed(b.feed) if e[1].startswith(("BUY", "SELL"))), None)
+    body.append("last   ", MUTED)
+    body.append(f"{last[0][:5]} {last[1][:width - 16]}" if last else "no trades yet", MUTED)
+    title = Text.assemble((f"{'►' if leader else ' '}{rank} ", f"bold {GOLD if leader else MUTED}"),
+                          (s.bot.upper(), f"bold {GOLD if leader else WHITE}"), (f"  ${eq:,.2f} ", WHITE),
+                          _money(pnl, pnl / acct.start))
+    border = (GOLD if int(time.time() * 2) % 2 else "#b8860b") if leader else TEAL
+    return Panel(body, title=title, title_align="left", border_style=border, box=box.ROUNDED, style="on black",
+                 padding=(0, 1))
+
+
+def render_arena(bots: list[Bot], mk: Market) -> Layout:
+    W, H = console.size.width, console.size.height
+    _drain_feed_events(mk)
+    rows = sorted(((bot.acct.equity(), bot) for bot in bots), key=lambda r: -r[0])
+    now = time.time()
+
+    # ---- header: one compact panel
+    total_start = sum(b.acct.start for b in bots)
+    total_eq = sum(eq for eq, _ in rows)
+    nxt = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    left = int((nxt - datetime.now(timezone.utc)).total_seconds())
+    head = Text()
+    head.append_text(blink("■ LIVE ", RED) if mk.feed.connected else Text("■ RECONNECTING ", AMBER))
+    head.append(f"{len(bots)} bots · {len(mk.tradable)} coins · {mk.feed.rate():,.0f} updates/s     ", MUTED)
+    head.append("ALL BOTS ", MUTED)
+    head.append(f"${total_eq:,.2f} ", f"bold {WHITE}")
+    head.append_text(_money(total_eq - total_start, total_eq / total_start - 1))
+    bench = getattr(mk, "benchmark", None)
+    q = mk.feed.quote("BTC/USD")
+    if bench and q:
+        b_pct = q["last"] / bench["btc"] - 1
+        head.append("     HOLD BTC ", MUTED)
+        head.append_text(_money(b_pct, b_pct))
+    head.append("     NEXT TRADE ", MUTED)
+    head.append(f"{left // 3600:02d}:{left // 60 % 60:02d}:{left % 60:02d}",
+                f"bold {AMBER}" if left > 600 else ("bold #ff0000" if int(now * 2) % 2 else f"bold {AMBER}"))
+    head.append(f"  ({datetime.now(TORONTO).strftime('%a %H:%M')})\n", MUTED)
+    head.append_text(_regime(mk))
+    title = banner("ARENA")
+
+    # ---- grid of bot cards, in rank order
+    n = len(rows)
+    cols = 4 if W >= 200 else 3 if W >= 150 else 2
+    grid_rows = (n + cols - 1) // cols
+    bottom_h = 7
+    grid_h = max(8 * grid_rows, H - 5 - 1 - bottom_h)
+    card_h = max(8, grid_h // grid_rows)
+    card_w = W // cols
+    cards = [Layout(_card(bot, i + 1, eq, i == 0 and n > 1, card_w - 4, card_h)) for i, (eq, bot) in enumerate(rows)]
+    grid = []
+    for r in range(grid_rows):
+        row = cards[r * cols:(r + 1) * cols]
+        while len(row) < cols:
+            row.append(Layout(Panel(Text(""), style="on black", border_style="black")))
+        line = Layout(name=f"g{r}")
+        line.split_row(*row)
+        grid.append(line)
+
+    # ---- bottom strip: latest trades (scrollable) + market
+    feed = []
+    for bot in bots:
+        for e in list(bot.b.feed):
+            if len(e) > 3 and e[1].startswith(("BUY", "SELL", "30-day", "MISSED")):
+                feed.append((e[3], e[0], e[1], e[2], bot.s.bot))
+    feed.sort()
+    from .keys import PAGE, SCROLL
+    lines = bottom_h - 2
+    PAGE["trades"] = lines
+    SCROLL["trades"] = min(SCROLL["trades"], max(0, len(feed) - lines))
+    off = SCROLL["trades"]
+    tr = Text()
+    for _, ts, msg, style, name in feed[max(0, len(feed) - lines - off):len(feed) - off]:
+        tr.append(f"{ts[:5]} ", MUTED)
+        tr.append(f"{name.upper():<12}", f"bold {WHITE}")
+        tr.append(msg + "\n", GREEN if msg.startswith("BUY") else (CYAN if msg.startswith("SELL") else MUTED))
+    if not tr.plain:
+        tr.append("no trades yet", MUTED)
+    mkt = _log_text(mk.b.logs["MARKET"], lines)
+
+    lay = Layout()
+    lay.split_column(Layout(name="top", size=5), Layout(_tape(mk, bots, W), size=1), Layout(name="grid"),
+                     Layout(name="bottom", size=bottom_h))
+    lay["top"].split_row(Layout(Panel(title, border_style=TEAL, box=box.ROUNDED, style="on black", padding=(0, 1)),
+                                size=24),
+                         Layout(Panel(head, border_style=TEAL, box=box.ROUNDED, style="on black", padding=(0, 1))))
+    lay["grid"].split_column(*grid)
+    trades_title = "RECENT TRADES" if not off else f"RECENT TRADES · scrolled up {off} (End = live)"
+    lay["bottom"].split_row(
+        Layout(Panel(tr, title=Text(trades_title, f"bold {CYAN}"), title_align="left",
+                     subtitle=Text("↑↓ PgUp PgDn to scroll · 'uv run main.py holdings' for every coin", MUTED),
+                     subtitle_align="right", border_style=TEAL, box=box.ROUNDED, style="on black"), ratio=3),
+        Layout(Panel(mkt, title=Text("MARKET", f"bold {CYAN}"), title_align="left", border_style=TEAL,
+                     box=box.ROUNDED, style="on black"), ratio=2))
     return lay

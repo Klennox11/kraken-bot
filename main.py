@@ -460,9 +460,9 @@ def cmd_backtest(a) -> None:
 
 
 # ---------------------------------------------------------------- live
-def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> None:
+def _live(bots_settings: list[Settings], arena: bool, minutes: float | None, classic: bool = False) -> None:
     from kbot.bots import Board, Bot, Market
-    from kbot.hud import render, render_arena
+    from kbot.hud import render, render_arena, render_arena_classic
     from kbot.paper import PaperAccount, db_for
     market_board = Board(name="market")
     bots = [Bot(s, PaperAccount(s.start_balance, db_for(s.bot)), None if arena else market_board)
@@ -477,7 +477,8 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> 
         bot.refresh_stats()
         bot.load_trade_history()  # LIVE TRADES survives restarts
     stop_at = time.time() + minutes * 60 if minutes else None
-    view = (lambda: render_arena(bots, mk)) if arena else (lambda: render(bots[0], mk))
+    arena_view = render_arena_classic if classic else render_arena
+    view = (lambda: arena_view(bots, mk)) if arena else (lambda: render(bots[0], mk))
     # screen=True draws on a separate full screen (no flicker on Windows); 4 refreshes a second keeps
     # the ticker tape moving smoothly
     from kbot import keys
@@ -545,7 +546,7 @@ def cmd_run(a) -> None:
 
 def cmd_arena(a) -> None:
     names = a.bots or (list(PROFILES) if a.all else ARENA_DEFAULT)
-    _live([settings(a, n) for n in names], arena=True, minutes=a.minutes)
+    _live([settings(a, n) for n in names], arena=True, minutes=a.minutes, classic=a.classic)
 
 
 # ---------------------------------------------------------------- results
@@ -707,6 +708,7 @@ def main() -> None:
     common(x, one_bot=False)
     x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
     x.add_argument("--all", action="store_true", help="every bot (default: top 6 + lottery + 4 steady bots)")
+    x.add_argument("--classic", action="store_true", help="the previous dashboard layout")
     x.add_argument("--minutes", type=float, help="stop after N minutes")
     x.set_defaults(func=cmd_arena)
     sub.add_parser("compare", help="live paper results of every bot").set_defaults(func=cmd_compare)
