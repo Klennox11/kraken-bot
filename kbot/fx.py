@@ -18,12 +18,18 @@ FONT = {
     "I": ["###", " # ", " # ", " # ", "###"], "M": ["#   #", "## ##", "# # #", "#   #", "#   #"],
     "E": ["###", "#  ", "###", "#  ", "###"], "N": ["#  #", "## #", "# ##", "#  #", "#  #"],
     "R": ["## ", "# #", "## ", "# #", "# #"], "A": ["###", "# #", "###", "# #", "# #"],
+    "0": ["###", "# #", "# #", "# #", "###"], "1": [" # ", "## ", " # ", " # ", "###"],
+    "2": ["###", "  #", "###", "#  ", "###"], "3": ["###", "  #", "###", "  #", "###"],
+    "4": ["# #", "# #", "###", "  #", "  #"], "5": ["###", "#  ", "###", "  #", "###"],
+    "6": ["###", "#  ", "###", "# #", "###"], "7": ["###", "  #", "  #", "  #", "  #"],
+    "8": ["###", "# #", "###", "# #", "###"], "9": ["###", "# #", "###", "  #", "###"],
+    ":": [" ", "#", " ", "#", " "],
     " ": ["  ", "  ", "  ", "  ", "  "],
 }
 
 
-def banner(word: str) -> Text:
-    """Big block-letter title squeezed into 3 lines with half blocks, cyan->green gradient."""
+def banner(word: str, colors: list | None = None) -> Text:
+    """Big block-letter title squeezed into 3 lines with half blocks (cyan->green gradient by default)."""
     rows = ["", "", "", "", "", ""]
     for ch in word.upper():
         g = FONT.get(ch, FONT[" "])
@@ -35,7 +41,7 @@ def banner(word: str) -> Text:
         top, bot = rows[2 * i], rows[2 * i + 1]
         line = "".join("█" if a == "#" and b == "#" else "▀" if a == "#" else "▄" if b == "#" else " "
                        for a, b in zip(top, bot))
-        out.append(line + ("\n" if i < 2 else ""), f"bold {GRADIENT[i]}")
+        out.append(line + ("\n" if i < 2 else ""), f"bold {(colors or GRADIENT)[min(i, len(colors or GRADIENT) - 1)]}")
     return out
 
 

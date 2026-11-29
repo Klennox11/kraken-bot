@@ -571,36 +571,37 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     _drain_feed_events(mk)
     rows = sorted(((bot.acct.equity(), bot) for bot in bots), key=lambda r: -r[0])
 
-    # ---- header (3 lines, no panel art)
+    # ---- header: KRAKEN title | big countdown | the numbers that matter
     total_start = sum(b.acct.start for b in bots)
     total_eq = sum(eq for eq, _ in rows)
     nxt = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     left = int((nxt - datetime.now(timezone.utc)).total_seconds())
-    head = Text()
-    head.append("KRAKEN ARENA", "bold white")
-    head.append("   paper trading · real Kraken prices & fees\n", "grey50")
-    head.append("all bots ", "grey50")
-    head.append(f"${total_eq:,.2f} ", "bold white")
-    head.append_text(_pct(total_eq / total_start - 1))
+    clock = f"{left // 3600:02d}:{left // 60 % 60:02d}:{left % 60:02d}"
+    soon = left <= 600
+    title = Text.assemble(banner("KRAKEN"), "\n", ("A R E N A  ·  paper trading", "grey50"))
+    count = Text.assemble(banner(clock, ["#ffb000", "#ffc94d", "#ffd980"] if not soon else ["#ff5f5f"] * 3), "\n",
+                          ("NEXT TRADE · 7 PM TORONTO" if not soon else "TRADING IN A FEW MINUTES", "grey50"))
+    stats = Text()
+    stats.append("ALL BOTS  ", "grey50")
+    stats.append(f"${total_eq:,.2f}  ", "bold white")
+    stats.append_text(_pct(total_eq / total_start - 1))
     bench = getattr(mk, "benchmark", None)
     q = mk.feed.quote("BTC/USD")
     if bench and q:
-        head.append("    hold BTC ", "grey50")
-        head.append_text(_pct(q["last"] / bench["btc"] - 1))
-    head.append("    next trade ", "grey50")
-    head.append(f"{left // 3600:02d}:{left // 60 % 60:02d}:{left % 60:02d}", f"bold {AMBER}")
-    head.append(f" (7 pm Toronto)    {datetime.now(TORONTO).strftime('%a %b %d %H:%M')}    ", "grey50")
-    head.append("● live" if mk.feed.connected else "● reconnecting", "green" if mk.feed.connected else AMBER)
-    head.append(f" · {len(mk.tradable)} coins\n", "grey50")
+        stats.append("\nHOLD BTC  ", "grey50")
+        stats.append_text(_pct(q["last"] / bench["btc"] - 1))
+    stats.append("\n")
     c = mk.feed.closed_candles("BTC/USD", 1440)
     if q and len(c) >= 100:
-        head.append(f"BTC ${q['last']:,.0f}   ", "white")
+        stats.append(f"BTC ${q['last']:,.0f}  ", "white")
         for n in (20, 50, 100):
             avg = sum(x[4] for x in c[-n:]) / n
             d = q["last"] / avg - 1
-            head.append(f"vs {n}d avg ", "grey50")
-            head.append(f"{d:+.1%} ", "green" if d > 0 else "red")
-            head.append(f"({'momentum' if d > 0 else 'dip-buy'})   ", "grey50")
+            stats.append(f"{n}d ", "grey50")
+            stats.append(f"{d:+.0%} ", "green" if d > 0 else "red")
+        stats.append("\n")
+    stats.append("● live" if mk.feed.connected else "● reconnecting", "green" if mk.feed.connected else AMBER)
+    stats.append(f" · {len(mk.tradable)} coins · {datetime.now(TORONTO).strftime('%a %H:%M')}", "grey50")
 
     # ---- the desk: one row per bot
     t = Table(box=box.SIMPLE_HEAD, header_style="bold grey70", border_style="grey30", style="on black",
@@ -665,7 +666,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
         else:
             groups.append(dict(t=t_ep, ts=ts[:5], name=name, side=side, coins=[coin], usd=[usd], pnl=[pnl], msg=msg))
     table_h = len(rows) + 4
-    bottom_h = max(6, H - 4 - table_h - 2)
+    bottom_h = max(6, H - 6 - table_h - 2 - (len(rows) + 3))
     from .keys import PAGE, SCROLL
     lines = bottom_h - 2
     PAGE["trades"] = lines
@@ -690,6 +691,28 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
             tr.append(g["msg"] + "\n", "grey50")
     if not tr.plain:
         tr.append("no trades yet", "grey50")
+
+    # ---- P&L RACE: every bot as a bar (green right / red left), HOLD BTC as the line to beat
+    race_rows = [(eq / bot.acct.start - 1, bot.s.bot.upper(), False) for eq, bot in rows]
+    if bench and q:
+        race_rows.append((q["last"] / bench["btc"] - 1, "HOLD BTC", True))
+    race_rows.sort(key=lambda r: -r[0])
+    scale = max(0.005, max(abs(r[0]) for r in race_rows))
+    half = max(10, (W * 3 // 5 - 40) // 2)
+    race = Text()
+    for pct, name, is_bench in race_rows:
+        n = int(round(abs(pct) / scale * half))
+        race.append(f"{name:<14}", "bold grey70" if is_bench else "white")
+        if pct >= 0:
+            race.append(" " * half + "│", "grey35")
+            race.append("█" * n, "grey50" if is_bench else "green")
+            race.append(" " * (half - n))
+        else:
+            race.append(" " * (half - n))
+            race.append("█" * n, "grey50" if is_bench else "red")
+            race.append("│", "grey35")
+            race.append(" " * half)
+        race.append(f" {pct:+.2%}\n", "grey70" if is_bench else ("green" if pct > 0 else "red" if pct < 0 else "grey50"))
 
     # ---- right side: today's biggest movers (24h) + the last few market lines
     market = Text()
@@ -719,13 +742,20 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
                      box=box.SQUARE, style="on black", padding=(0, 1))
 
     lay = Layout()
-    lay.split_column(Layout(Panel(head, border_style="grey30", box=box.SQUARE, style="on black", padding=(0, 1)), size=5),
+    lay.split_column(Layout(name="head", size=6),
                      Layout(_tape(mk, bots, W), size=1),   # scrolling prices of the coins the bots hold
                      Layout(Panel(t, border_style="grey30", box=box.SQUARE, style="on black", padding=(0, 0)),
                             size=table_h + 1),
                      Layout(name="bottom"))
-    lay["bottom"].split_row(
+    lay["head"].split_row(
+        Layout(Panel(title, border_style="grey30", box=box.SQUARE, style="on black", padding=(0, 1)), size=30),
+        Layout(Panel(count, border_style="#ffb000" if soon else "grey30", box=box.SQUARE, style="on black",
+                     padding=(0, 1)), size=38),
+        Layout(Panel(stats, border_style="grey30", box=box.SQUARE, style="on black", padding=(0, 1))))
+    lay["bottom"].split_row(Layout(name="left", ratio=3), Layout(name="right", ratio=2))
+    lay["bottom"]["left"].split_column(
+        Layout(frame(race, "P&L RACE  (since the start · grey = just holding BTC)"), size=len(race_rows) + 2),
         Layout(frame(tr, "RECENT TRADES  (newest first · ↑↓ PgUp PgDn to scroll · End = live)" if not off
-                     else f"RECENT TRADES  (scrolled {off} · End = live)"), ratio=3),
-        Layout(frame(market, "MARKET MOVERS"), ratio=2))
+                     else f"RECENT TRADES  (scrolled {off} · End = live)")))
+    lay["bottom"]["right"].update(frame(market, "MARKET MOVERS"))
     return lay
