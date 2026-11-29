@@ -533,6 +533,8 @@ def weights_for(m: Market, spec: dict) -> np.ndarray:
         return w_leadlag(m, spec["top"], spec["univ"], spec["hold_sma"])
     if k == "riskmom":
         return w_riskmom(m, spec["top"], spec["lookback"], spec["filt"], spec["univ"], spec["target"])
+    if k == "ind":
+        return w_ind(m, spec)
     if k == "ensemble":
         return w_ensemble(m, tuple(spec["lookbacks"]), spec["top"], spec["univ"], spec.get("buffer", 0),
                           spec["filt"], spec.get("vol_brake", 0), spec.get("rsi"))
@@ -801,3 +803,179 @@ def w_conviction(m: Market, lookback=30, univ="top30", filt=50, ratio=1.5, rsi_s
         else:
             W[i, order] = 1 / len(order)
     return np.where(_btc_up(m, filt)[:, None], W, weights_for(m, rsi_spec) if rsi_spec else 0)
+
+
+# ================================================================ ROUND 5: classic technical indicators
+def _col_ema(x: np.ndarray, n: int) -> np.ndarray:
+    """EMA per column, starting at each column's first value (NaN before)."""
+    out = np.full_like(x, np.nan)
+    k = 2 / (n + 1)
+    for j in range(x.shape[1]):
+        e = np.nan
+        for i in range(len(x)):
+            v = x[i, j]
+            if not np.isfinite(v):
+                continue
+            e = v if not np.isfinite(e) else v * k + e * (1 - k)
+            out[i, j] = e
+    return out
+
+
+def _col_atr(m: Market, n: int = 14) -> np.ndarray:
+    H, L, C = m.H, m.L, m.C
+    pc = np.full_like(C, np.nan)
+    pc[1:] = C[:-1]
+    with np.errstate(all="ignore"):
+        tr = np.nanmax(np.stack([H - L, np.abs(H - pc), np.abs(L - pc)]), axis=0)
+    tr[~np.isfinite(C)] = np.nan
+    return sma(tr, n)
+
+
+def ind_macd(m: Market, fast=12, slow=26, sig=9) -> np.ndarray:
+    """MACD line above its signal line (and above zero) = uptrend."""
+    macd = _col_ema(m.C, fast) - _col_ema(m.C, slow)
+    signal = _col_ema(macd, sig)
+    return (macd > signal) & (macd > 0)
+
+
+def ind_supertrend(m: Market, n=10, mult=3.0) -> np.ndarray:
+    """Supertrend: an ATR band that trails price; long while price stays above it."""
+    C, H, L = m.C, m.H, m.L
+    atr = _col_atr(m, n)
+    mid = (H + L) / 2
+    up_b, dn_b = mid - mult * atr, mid + mult * atr
+    out = np.zeros_like(C, bool)
+    for j in range(C.shape[1]):
+        trend, fu, fd = 1, np.nan, np.nan
+        for i in range(len(C)):
+            if not (np.isfinite(C[i, j]) and np.isfinite(atr[i, j])):
+                continue
+            fu = up_b[i, j] if not np.isfinite(fu) or C[i - 1, j] < fu else max(up_b[i, j], fu)
+            fd = dn_b[i, j] if not np.isfinite(fd) or C[i - 1, j] > fd else min(dn_b[i, j], fd)
+            if trend == 1 and C[i, j] < fu:
+                trend = -1
+            elif trend == -1 and C[i, j] > fd:
+                trend = 1
+            out[i, j] = trend == 1
+    return out
+
+
+def ind_adx(m: Market, n=14) -> np.ndarray:
+    """ADX: trend STRENGTH (0-100, no direction). Above ~25 = a real trend."""
+    H, L, C = m.H, m.L, m.C
+    up = np.zeros_like(C)
+    dn = np.zeros_like(C)
+    up[1:] = H[1:] - H[:-1]
+    dn[1:] = L[:-1] - L[1:]
+    pdm = np.where((up > dn) & (up > 0), up, 0.0)
+    ndm = np.where((dn > up) & (dn > 0), dn, 0.0)
+    atr = _col_atr(m, n)
+    with np.errstate(all="ignore"):
+        pdi = 100 * sma(np.nan_to_num(pdm), n) / atr
+        ndi = 100 * sma(np.nan_to_num(ndm), n) / atr
+        dx = 100 * np.abs(pdi - ndi) / (pdi + ndi)
+    return sma(np.nan_to_num(dx), n)
+
+
+def ind_ichimoku(m: Market) -> np.ndarray:
+    """Ichimoku: price above the cloud and the fast line (tenkan) above the slow line (kijun)."""
+    H, L, C = m.H, m.L, m.C
+    hi = lambda n: rolling(H, n, np.nanmax)
+    lo = lambda n: rolling(L, n, np.nanmin)
+    tenkan = (hi(9) + lo(9)) / 2
+    kijun = (hi(26) + lo(26)) / 2
+    span_a = np.full_like(C, np.nan)
+    span_b = np.full_like(C, np.nan)
+    span_a[26:] = ((tenkan + kijun) / 2)[:-26]
+    span_b[26:] = ((hi(52) + lo(52)) / 2)[:-26]
+    with np.errstate(all="ignore"):
+        return (C > np.fmax(span_a, span_b)) & (tenkan > kijun)
+
+
+def ind_keltner(m: Market, n=20, mult=2.0) -> np.ndarray:
+    """Keltner breakout: buy a close above EMA + 2 ATR, hold until it closes back below the EMA."""
+    mid = _col_ema(m.C, n)
+    atr = _col_atr(m, n)
+    with np.errstate(all="ignore"):
+        return stateful(m.C > mid + mult * atr, m.C < mid) > 0
+
+
+def ind_heikin(m: Market, confirm=2) -> np.ndarray:
+    """Heikin-Ashi: smoothed candles; long after `confirm` green candles in a row, out on a red one."""
+    O, H, L, C = m.O, m.H, m.L, m.C
+    hc = (O + H + L + C) / 4
+    ho = np.full_like(C, np.nan)
+    for j in range(C.shape[1]):
+        prev_o, prev_c = np.nan, np.nan
+        for i in range(len(C)):
+            if not np.isfinite(hc[i, j]):
+                continue
+            ho[i, j] = (O[i, j] + C[i, j]) / 2 if not np.isfinite(prev_o) else (prev_o + prev_c) / 2
+            prev_o, prev_c = ho[i, j], hc[i, j]
+    green = hc > ho
+    run = np.ones_like(C, bool)
+    for k in range(confirm):
+        g = np.zeros_like(green)
+        g[k:] = green[:len(green) - k] if k else green
+        run &= g
+    return stateful(run, ~green) > 0
+
+
+def ind_psar(m: Market, step=0.02, cap=0.2) -> np.ndarray:
+    """Parabolic SAR: a stop that speeds up as the trend runs; long while price is above it."""
+    H, L, C = m.H, m.L, m.C
+    out = np.zeros_like(C, bool)
+    for j in range(C.shape[1]):
+        idx = np.nonzero(np.isfinite(C[:, j]))[0]
+        if len(idx) < 3:
+            continue
+        i0 = idx[0]
+        long_, af, ep, sar = True, step, H[i0, j], L[i0, j]
+        for i in idx[1:]:
+            sar = sar + af * (ep - sar)
+            if long_:
+                sar = min(sar, L[i - 1, j]) if np.isfinite(L[i - 1, j]) else sar
+                if L[i, j] < sar:
+                    long_, sar, ep, af = False, ep, L[i, j], step
+                elif H[i, j] > ep:
+                    ep, af = H[i, j], min(cap, af + step)
+            else:
+                sar = max(sar, H[i - 1, j]) if np.isfinite(H[i - 1, j]) else sar
+                if H[i, j] > sar:
+                    long_, sar, ep, af = True, ep, H[i, j], step
+                elif L[i, j] < ep:
+                    ep, af = L[i, j], min(cap, af + step)
+            out[i, j] = long_
+    return out
+
+
+def indicator(m: Market, name: str, **kw) -> np.ndarray:
+    """Bullish? [day, coin] for a named indicator (cached on the market)."""
+    key = ("ind", name, tuple(sorted(kw.items())))
+    if key in m.cache:
+        return m.cache[key]
+    if name == "adx":
+        v = ind_adx(m, kw.get("n", 14)) > kw.get("thr", 25)
+    else:
+        fn = {"macd": ind_macd, "supertrend": ind_supertrend, "ichimoku": ind_ichimoku, "keltner": ind_keltner,
+              "heikin": ind_heikin, "psar": ind_psar}[name]
+        v = fn(m, **{k: x for k, x in kw.items() if k not in ("thr",)})
+    m.cache[key] = v
+    return v
+
+
+def w_ind(m: Market, spec: dict) -> np.ndarray:
+    """Round 5 strategies:
+      use="trend"   hold every coin of `univ` (equal slots) while the indicator is bullish
+      use="confirm" CRAZY-style rotation (top `top` by `lookback` run, trailing stop) but only coins the
+                    indicator also calls bullish; RSI dip-buying when BTC is below its `filt`-day average
+      use="switch"  regime bot whose momentum/dip-buy switch is the indicator ON BTC (not an average)"""
+    ind = indicator(m, spec["ind"], **spec.get("params", {}))
+    rsi_spec = dict(kind="rsi", univ="top20", buy_below=25, sell_above=70)
+    use = spec["use"]
+    if use == "trend":
+        return slots(ind.astype(float), universe(m, spec["univ"]))
+    score = np.where(ind, ret(m.C, spec["lookback"]), np.nan) if use == "confirm" else ret(m.C, spec["lookback"])
+    W = _rotate(m, score, spec["top"], 1, 0, spec["univ"], trail=spec.get("trail", 0.0))
+    up = _btc_up(m, spec["filt"]) if use == "confirm" else ind[:, m.idx("BTC/USD")]
+    return np.where(up[:, None], W, weights_for(m, rsi_spec))

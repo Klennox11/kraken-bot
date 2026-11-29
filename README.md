@@ -121,6 +121,29 @@ per trade, 4) still profitable when every setting is nudged. ("+100% without the
 shown for information only.) Nov 29, 2026: REGIME-MAX, CRAZY, REGIME, SUPER-BLEND, VOLUME-MOM 4/4;
 VS-BTC 3/4 (max drop -54%); LOTTERY 1/4.
 
+## Round 5: classic indicators + the coin-dropout test (`uv run main.py robust`)
+329 variants of MACD, Supertrend, ADX, Ichimoku, Keltner, Heikin-Ashi and Parabolic SAR (on their
+own, as a confirmation for momentum picks, and as the BTC switch). Then a new, harder test: run each
+bot 40 times, each time with a random 15% of the coins missing.
+
+**The big finding:** the all-in, one-coin bots were fragile. CRAZY read anywhere from -59% to +173% over
+the last 12 months depending on whether one or two small coins happened to be in the list, and was
+profitable in only 3 of 40 dropout runs (typical -76%). Their great backtests were mostly luck in
+which coins made the list. Strategies that spread over 2+ coins and only buy confirmed trends held up:
+
+| Bot | 12 mo typical | 12 mo bad case | Profitable runs |
+|---|---|---|---|
+| ADX-MOMENTUM (new) | +46% | +3% | 36/40 |
+| SUPERTREND (new) | +40% | -15% | 30/40 |
+| BLEND | +14% | +1% | 37/40 |
+| BTC-TREND | +8% | +8% | 40/40 |
+| RSI-REVERT | +3% | -1% | 34/40 |
+| CRAZY | -76% | -87% | 3/40 |
+| REGIME-MAX | -80% | -87% | 3/40 |
+
+(On an even wider set of 296 coins the numbers drop further; BLEND stays positive in every run.)
+ADX-MOMENTUM and SUPERTREND were added to the arena; the original 11 keep running as the live test.
+
 ## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
 | Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

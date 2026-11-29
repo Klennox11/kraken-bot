@@ -123,6 +123,17 @@ PROFILES["lottery-fixed"] = dict(strategy="lab", interval=1440, exit="weights", 
                                  lab=dict(kind="ensemble", lookbacks=[3, 7, 14, 30], top=2, univ="top30", buffer=0,
                                           filt=50, vol_brake=0.8,
                                           rsi=dict(kind="rsi", univ="top20", buy_below=25, sell_above=70)))
+# ---- round 5 (classic indicators): passed the 4 checks, the trust test AND the coin-dropout test
+# ADX-MOMENTUM: top 2 coins by 21-day run, but only coins in a STRONG trend (ADX > 25); 25% trailing
+# stop; RSI dip-buying when BTC is below its 100-day average. Dropout test: profitable in 36/40 runs.
+PROFILES["adx-momentum"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=20,
+                                lab=dict(kind="ind", ind="adx", params={"thr": 25}, use="confirm", lookback=21,
+                                         top=2, filt=100, trail=0.25, univ="top30"))
+# SUPERTREND: top 2 coins by 21-day run that are above their Supertrend line; RSI dip-buying when
+# BTC is below its 50-day average. Dropout test: profitable in 30/40 runs.
+PROFILES["supertrend"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=20,
+                              lab=dict(kind="ind", ind="supertrend", params={"n": 14, "mult": 2.5}, use="confirm",
+                                       lookback=21, top=2, filt=50, trail=0.0, univ="top30"))
 PROFILES["super-blend"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=30,
                                lab=dict(kind="blend", parts=[PROFILES[k]["lab"] for k in
                                                              ("regime", "vs-btc", "volume-mom", "trailing")]
@@ -133,7 +144,9 @@ PROFILES["super-blend"] = dict(strategy="lab", interval=1440, exit="weights", ma
 # and the 4 steadiest bots for comparison
 ARENA_DEFAULT = ["regime-max", "crazy", "vs-btc", "regime", "super-blend", "volume-mom", "lottery",
                  # the steady ones (smaller returns, smaller drops)
-                 "blend", "blend-5", "rsi-revert", "btc-trend"]
+                 "blend", "blend-5", "rsi-revert", "btc-trend",
+                 # round 5: the two that also survived the coin-dropout test
+                 "adx-momentum", "supertrend"]
 
 
 @dataclass
@@ -238,6 +251,9 @@ class Settings:
             mom = spec["mom"]
             return (f"daily, BTC>{spec['filt']}d: best {mom['top']} of {mom['univ']} by {mom['lookback']}d run"
                     f"{f', {trail:.0%} trail' if trail else ''}; else RSI dip-buying")
+        if k == "ind":
+            return (f"daily, best {spec['top']} by {spec['lookback']}d run confirmed by {spec['ind'].upper()}, "
+                    f"BTC>{spec['filt']}d; else RSI dip-buying")
         if k == "ensemble":
             return (f"daily, best {spec['top']} of {spec['univ']} by {'/'.join(map(str, spec['lookbacks']))}d runs, "
                     f"vol brake; else RSI dip-buying")

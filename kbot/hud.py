@@ -207,7 +207,8 @@ import sys as _sys
 FANCY = _sys.platform != "win32" or "WT_SESSION" in _os.environ  # old PowerShell can't draw ▁▂▃ bars
 SPARK = "▁▂▃▄▅▆▇█" if FANCY else "·░▒▓█"  # shade blocks draw fine in the old PowerShell window
 STYLE_TAG = {}
-for _n in ("regime-max", "crazy", "vs-btc", "regime", "volume-mom", "momentum", "momentum-2", "momentum-20", "trailing"):
+for _n in ("regime-max", "crazy", "vs-btc", "regime", "volume-mom", "momentum", "momentum-2", "momentum-20", "trailing",
+           "adx-momentum", "supertrend"):
     STYLE_TAG[_n] = ("AGGRESSIVE", "#ff5f87")
 for _n in ("super-blend", "blend", "blend-5", "rsi-revert", "btc-trend"):
     STYLE_TAG[_n] = ("STEADY", GREEN)

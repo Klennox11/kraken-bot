@@ -13,10 +13,12 @@
 
 Bots: day, hourly, dip, risky, trend, rotation, btc-trend,
       strategy-lab winners: momentum, momentum-2, momentum-20, rsi-revert, blend, blend-5,
-      round 2: super-blend, regime, regime-max, vs-btc, volume-mom, trailing, crazy, lottery, lottery-fixed
+      round 2: super-blend, regime, regime-max, vs-btc, volume-mom, trailing, crazy, lottery,
+      round 5: adx-momentum, supertrend, lottery-fixed
     uv run main.py lab --months          test ~1,100 strategy variants with honesty checks
     uv run main.py history               13-year weekly check of the lab winners, year by year
     uv run main.py trust                 4-part trust test (4 checks, max drop, costs, setting nudges)
+    uv run main.py robust                coin-dropout test (does it survive missing coins?)
 """
 import argparse
 import statistics
@@ -351,6 +353,63 @@ def cmd_trust(a) -> None:
                       colored(st["no_best2"], f"{st['no_best2']:+.0%}"))
     console.print(hud_panel(t, "TRUST TEST: 1) the 4 checks, 2) biggest drop better than -50%, 3) still profitable at "
                                "+1% cost per trade, 4) still profitable when every setting is nudged", True))
+
+
+# ---------------------------------------------------------------- coin-dropout robustness test
+def cmd_robust(a) -> None:
+    """Run each bot many times, each time with a random share of coins missing (never BTC/ETH).
+    A strategy whose result depends on one or two lucky coins being in the list falls apart here."""
+    import json
+
+    import numpy as np
+
+    from kbot.kraken import KrakenREST
+    from kbot.lab import CACHE, market_from, simulate, weights_for
+    rest = KrakenREST()
+    with console.status("[bold cyan]Getting coins + daily history...[/]"):
+        mk = rest.markets(settings(a))
+        sp = {x["symbol"]: x["spread_bps"] for x in mk if not x["stable"] and x["spread_bps"] <= 60}
+        for sym in sp:
+            try:
+                rest.candles(sym, 1440, max_age_s=CACHE_S * 48)
+            except Exception:
+                pass
+    series = {}
+    for f in CACHE.glob("1440_*.json"):
+        sym = f.stem.split("_", 1)[1].replace("-", "/")
+        rows = json.loads(f.read_text())[:-1]
+        if len(rows) >= 400 and sym in sp:
+            series[sym] = rows
+    coins = sorted(series)
+    rng = np.random.default_rng(7)
+    pool = [c for c in coins if c not in ("BTC/USD", "ETH/USD")]
+    k = max(1, int(len(coins) * a.drop))
+    drops = [set(rng.choice(pool, size=k, replace=False)) for _ in range(a.runs)]
+    names = a.bots or [n for n in ARENA_DEFAULT if for_bot(n).strategy in ("lab", "sma")]
+    specs = {n: (dict(kind="sma", univ="BTC+ETH", n=50) if for_bot(n).strategy == "sma" else for_bot(n).lab) for n in names}
+    res = {n: [] for n in names}
+    with console.status("") as status:
+        for i, drop in enumerate(drops, 1):
+            status.update(f"[bold cyan]Run {i}/{len(drops)}: {len(coins) - k} of {len(coins)} coins...[/]")
+            m = market_from({c: v for c, v in series.items() if c not in drop}, sp)
+            i12 = np.searchsorted(m.dates, m.dates[-1] - 365 * 86400)
+            for n, spec in specs.items():
+                d, *_ = simulate(m, weights_for(m, spec), None)
+                eq = np.cumprod(1 + d[1:])
+                res[n].append((np.prod(1 + d[i12 + 1:]) - 1, eq[-1] - 1, (eq / np.maximum.accumulate(eq) - 1).min()))
+    t = table("Bot", "12 mo typical", "12 mo bad case", "Full typical", "Worst drop", "Profitable runs (12 mo)")
+    rows = []
+    for n, r in res.items():
+        r12 = np.array([x[0] for x in r]); rf = np.array([x[1] for x in r]); dd = np.array([x[2] for x in r])
+        rows.append((float(np.median(r12)), n, float(np.percentile(r12, 10)), float(np.median(rf)),
+                     float(np.median(dd)), int((r12 > 0).sum())))
+    for med, n, p10, mf, dd, pos in sorted(rows, reverse=True):
+        t.add_row(Text(n.upper(), f"bold {WHITE}"), colored(med, f"{med:+.0%}"), colored(p10, f"{p10:+.0%}"),
+                  colored(mf, f"{mf:+.0%}"), Text(f"{dd:.0%}", RED),
+                  Text(f"{pos}/{len(drops)}", GREEN if pos >= 0.75 * len(drops) else AMBER if pos >= 0.5 * len(drops) else RED))
+    console.print(hud_panel(t, f"COIN-DROPOUT TEST: {a.runs} runs, each missing a random {a.drop:.0%} of {len(coins)} coins", True))
+    console.print(Text("Typical = the median run; bad case = the 10th-percentile run. A strategy whose backtest "
+                       "relied on one or two lucky coins being listed collapses here.", DIM))
 
 
 # ---------------------------------------------------------------- 13-year check
@@ -691,6 +750,12 @@ def main() -> None:
     common(x, one_bot=False)
     x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
     x.set_defaults(func=cmd_trust)
+    x = sub.add_parser("robust", help="coin-dropout test: each bot many times with random coins missing")
+    common(x, one_bot=False)
+    x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
+    x.add_argument("--runs", type=int, default=40)
+    x.add_argument("--drop", type=float, default=0.15, help="share of coins removed per run (default 0.15)")
+    x.set_defaults(func=cmd_robust)
     x = sub.add_parser("history", help="13-year year-by-year check of the lab winners (weekly candles)")
     common(x, one_bot=False)
     x.set_defaults(func=cmd_history)
