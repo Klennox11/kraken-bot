@@ -608,13 +608,14 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     for col, just in (("#", "right"), ("BOT", "left"), ("TYPE", "left"), ("VALUE", "right"), ("P&L", "right"),
                       ("7D", "right"), ("MAX DD", "right"), ("TREND", "left"), ("MODE", "left"), ("HOLDS", "left"),
                       ("CASH", "right"), ("TONIGHT", "left"), ("FEES", "right"), ("LAST TRADE", "left")):
-        widths = {"TONIGHT": 36, "HOLDS": 22, "LAST TRADE": 26}
-        t.add_column(col, justify=just, no_wrap=True, overflow="ellipsis", max_width=widths.get(col))
+        widths = {"TONIGHT": 40, "HOLDS": 22, "LAST TRADE": 26}
+        t.add_column(col, justify=just, no_wrap=True, overflow="ellipsis", max_width=widths.get(col),
+                     ratio=1 if col == "TONIGHT" else None)
     for i, (eq, bot) in enumerate(rows):
         b, acct = bot.b, bot.acct
         pos = sorted(acct.positions(), key=lambda p: -p["qty"] * p["last"])
         holds = " ".join(p["symbol"].split("/")[0] for p in pos[:3]) + (f" +{len(pos) - 3}" if len(pos) > 3 else "")
-        mode = (b.thoughts[0].split(" ")[0] if b.thoughts else "…").lower()
+        mode = (b.thoughts[0].split(" ")[0] if b.thoughts else "thinking").lower()
         act = (b.thoughts[1] if len(b.thoughts) > 1 else "").replace("→ if the day ended now: ", "").replace("→ ", "")
         act = act.split(" (best")[0]
         last = next((e for e in reversed(b.feed) if e[1].startswith(("BUY", "SELL"))), None)
@@ -625,7 +626,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
                   Text(f"{b.stats.get('maxdd', 0):.1%}", "grey50"), _pro_spark(b.eq_hist + [eq]),
                   Text(mode, "green" if mode in ("momentum", "trading", "hold") else "white"),
                   Text(holds or "—", "white" if pos else "grey50"), Text(f"{acct.cash / eq:.0%}", "grey50"),
-                  Text(act or "…", "white" if ("SELL" in act or "BUY" in act) else "grey50"),
+                  Text(act or "planning (ready a few minutes after start)", "white" if ("SELL" in act or "BUY" in act) else "grey50"),
                   Text(f"${acct.fees:,.2f}", "grey50"),
                   Text(f"{last[0][:5]} {last[1].split(' @')[0]}" if last else "—", "grey50"))
     if bench and q:
@@ -641,20 +642,55 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
             if len(e) > 3 and e[1].startswith(("BUY", "SELL", "30-day", "MISSED")):
                 feed.append((e[3], e[0], e[1], bot.s.bot))
     feed.sort()
+    # group a bot's buys (or sells) made in the same minute into ONE line
+    groups = []
+    for t_ep, ts, msg, name in feed:
+        side = msg.split(" ")[0]
+        coin = msg.split(" ")[1].split("/")[0].rstrip(":") if " " in msg else ""
+        usd = None
+        if side == "BUY" and " $" in msg:
+            try:
+                usd = float(msg.split(" $")[1].split(" ")[0].replace(",", ""))
+            except ValueError:
+                pass
+        pnl = None
+        if side == "SELL" and "P&L $" in msg:
+            try:
+                pnl = float(msg.split("P&L $")[1].replace(",", ""))
+            except ValueError:
+                pass
+        g = groups[-1] if groups else None
+        if g and g["name"] == name and g["side"] == side and g["ts"] == ts[:5] and side in ("BUY", "SELL"):
+            g["coins"].append(coin); g["usd"].append(usd); g["pnl"].append(pnl); g["t"] = t_ep
+        else:
+            groups.append(dict(t=t_ep, ts=ts[:5], name=name, side=side, coins=[coin], usd=[usd], pnl=[pnl], msg=msg))
     table_h = len(rows) + 4
     bottom_h = max(6, H - 4 - table_h - 2)
     from .keys import PAGE, SCROLL
     lines = bottom_h - 2
     PAGE["trades"] = lines
-    SCROLL["trades"] = min(SCROLL["trades"], max(0, len(feed) - lines))
+    SCROLL["trades"] = min(SCROLL["trades"], max(0, len(groups) - lines))
     off = SCROLL["trades"]
     tr = Text()
-    for _, ts, msg, name in reversed(feed[max(0, len(feed) - lines - off):len(feed) - off]):  # newest first
-        tr.append(f"{ts[:5]}  ", "grey50")
-        tr.append(f"{name.upper():<12}", "white")
-        tr.append(msg.split(" (fee")[0] + "\n", "green" if msg.startswith("BUY") else ("cyan" if msg.startswith("SELL") else "grey50"))
+    for g in reversed(groups[max(0, len(groups) - lines - off):len(groups) - off]):  # newest first
+        tr.append(f"{g['ts']}  ", "grey50")
+        tr.append(f"{g['name'].upper():<14}", "white")
+        n, coins = len(g["coins"]), g["coins"]
+        shown = ", ".join(coins[:5]) + (f" +{n - 5}" if n > 5 else "")
+        if g["side"] == "BUY":
+            usd = [u for u in g["usd"] if u is not None]
+            each = f" · ${usd[0]:,.0f} each" if usd and max(usd) - min(usd) < 1 else (f" · ${sum(usd):,.0f}" if usd else "")
+            tr.append(f"bought {n} coin{'s' if n > 1 else ''}: {shown}{each}\n", "green")
+        elif g["side"] == "SELL":
+            pnl = [p for p in g["pnl"] if p is not None]
+            tot = sum(pnl)
+            tr.append(f"sold {n} coin{'s' if n > 1 else ''}: {shown}", "cyan")
+            tr.append(f" · P&L ${tot:+,.2f}\n" if pnl else "\n", "green" if tot >= 0 else "red")
+        else:
+            tr.append(g["msg"] + "\n", "grey50")
     if not tr.plain:
         tr.append("no trades yet", "grey50")
+
     # ---- right side: today's biggest movers (24h) + the last few market lines
     market = Text()
     trad = [x for x in mk.markets if x["tradable"]]

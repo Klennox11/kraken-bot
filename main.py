@@ -571,7 +571,7 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None, sty
                     last["eq"] = now
                     for bot in bots:
                         bot.acct.snapshot(bot.acct.equity())
-                if arena and now - last["think"] >= 300:  # bot thoughts every 5 minutes
+                if arena and now - last["think"] >= (300 if last["think"] else 5):  # thoughts: asap, then every 5 min
                     from kbot.bots import explain_all
                     if all(b.b.last_checked.get("__day") for b in bots if b.s.strategy == "lab"):
                         last["think"] = now
