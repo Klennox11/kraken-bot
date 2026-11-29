@@ -642,7 +642,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
                 feed.append((e[3], e[0], e[1], bot.s.bot))
     feed.sort()
     table_h = len(rows) + 4
-    bottom_h = max(6, H - 4 - table_h - 1)
+    bottom_h = max(6, H - 4 - table_h - 2)
     from .keys import PAGE, SCROLL
     lines = bottom_h - 2
     PAGE["trades"] = lines
@@ -666,6 +666,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
 
     lay = Layout()
     lay.split_column(Layout(Panel(head, border_style="grey30", box=box.SQUARE, style="on black", padding=(0, 1)), size=5),
+                     Layout(_tape(mk, bots, W), size=1),   # scrolling prices of the coins the bots hold
                      Layout(Panel(t, border_style="grey30", box=box.SQUARE, style="on black", padding=(0, 0)),
                             size=table_h + 1),
                      Layout(name="bottom"))
