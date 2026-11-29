@@ -473,6 +473,7 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> 
     bench_f = ROOT / "arena_benchmark.json"   # BTC price when the arena first started
     for bot in bots:
         bot.refresh_stats()
+        bot.load_trade_history()  # LIVE TRADES survives restarts
     stop_at = time.time() + minutes * 60 if minutes else None
     view = (lambda: render_arena(bots, mk)) if arena else (lambda: render(bots[0], mk))
     # screen=True draws on a separate full screen (no flicker on Windows); 4 refreshes a second keeps

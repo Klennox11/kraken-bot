@@ -116,6 +116,18 @@ class Bot:
         self.b = b or Board(name=s.bot)
         self.b.name = s.bot
 
+    def load_trade_history(self, limit: int = 60) -> None:
+        """Rebuild the LIVE TRADES lines from the saved account, so a restart doesn't blank the panel."""
+        events = []
+        for p in self.acct.positions():
+            events.append((p["opened"], f"BUY {p['symbol']} ${p['cost']:,.0f} @ {p['entry']:.6g}", "bold green"))
+        for t in self.acct.trades(limit):
+            events.append((t["opened"], f"BUY {t['symbol']} ${t['cost']:,.0f} @ {t['entry']:.6g}", "bold green"))
+            events.append((t["closed"], f"SELL {t['symbol']}: {t['reason']} -> P&L ${t['pnl']:+,.2f}",
+                           "bold green" if t["pnl"] > 0 else "bold red"))
+        for ts, msg, style in sorted(events)[-limit:]:
+            self.b.feed.append((time.strftime("%H:%M:%S", time.localtime(ts)), msg, style, ts))
+
     def coins(self, mk: Market) -> list[str]:
         if self.s.only_coins:
             return [c for c in self.s.only_coins if c in mk.tradable]
