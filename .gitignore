@@ -12,3 +12,4 @@ wheels/
 # paper wallet
 *.db
 data/
+arena_benchmark.json

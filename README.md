@@ -5,7 +5,8 @@ honestly.** Real order books, real Kraken Pro fee tiers, 130+ coins, fake money.
 API key needed.
 
 ```powershell
-uv run main.py arena           # the 7 lab winners, live, with a leaderboard (Ctrl+C to stop)
+.\run_arena.ps1                # the 10 best bots, live for weeks/months, auto-restarts if it ever stops
+uv run main.py arena           # same, without auto-restart (Ctrl+C to stop)
 uv run main.py tournament      # backtest bots on real Kraken history and rank them
 uv run main.py history         # 13-year, year-by-year check (weekly candles)
 uv run main.py lab --months    # re-run the whole strategy search
@@ -35,6 +36,24 @@ The picks, last ~17 months (daily, real fees):
 | `btc-trend` | BTC + ETH while above their 50-day average | +24% | -32% | 31% | -12% |
 | `blend` | 1/3 each: btc-trend + momentum-2 + rsi-revert | +70% | **-18%** | 44% | -16% |
 | `blend-5` | 1/5 each of the five above | +164% | -26% | 50% | -23% |
+
+## Round 2: new ideas (~1,550 variants total, 180 survivors)
+New families: regime switch, acceleration / near-the-high / volume-surge / beat-BTC / vote momentum,
+trailing stops, new-listing momentum, crash ladder, 1-day reversal, volatility squeeze, lead-lag,
+risk-sized momentum. Not testable here: leverage/margin and futures (not available in Canada),
+on-chain and sentiment data (not on Kraken), the 4-year halving cycle (only 3 cycles ever).
+
+| Bot | Rule | Last 12 mo | ~17 mo total | Months up | Worst month | Max drop | Years up (of 13) |
+|---|---|---|---|---|---|---|---|
+| `super-blend` | 1/5 each: regime, vs-btc, volume-mom, trailing, rsi-revert | +98% | +252% | 56% | -21% | **-25%** | 10 |
+| `regime` | BTC > 100d avg: top-2 momentum; else RSI dip-buying | **+125%** | +289% | **69%** | -24% | -37% | 10 |
+| `regime-max` | BTC > 50d avg: top-1 momentum; else RSI dip-buying | +108% | **+526%** | 50% | -35% | -47% | 8 |
+| `vs-btc` | coin beating BTC most over 30d, 20% trailing stop | **+156%** | +374% | 38% | -25% | -53% | 7 |
+| `volume-mom` | up 30d on surging volume, 20% trailing stop | +76% | +328% | 38% | -27% | -39% | 7 |
+| `trailing` | top-2 by 30d momentum, 25% trailing stop | +96% | +228% | 44% | -30% | -33% | 10 |
+
+The arena runs these 6 + blend-5, momentum, rsi-revert and btc-trend, with a HOLD BTC
+benchmark row. Every bot saves its value every 10 minutes, so charts and stats survive restarts.
 
 ## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
 | Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |

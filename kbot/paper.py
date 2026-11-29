@@ -40,11 +40,13 @@ class PaperAccount:
                 opened REAL, stop REAL, target REAL, atr REAL, last REAL, breakeven INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS trades (id INTEGER PRIMARY KEY, symbol TEXT, entry REAL, exit REAL,
                 cost REAL, proceeds REAL, fees REAL, pnl REAL, pnl_pct REAL, reason TEXT, opened REAL, closed REAL);
+            CREATE TABLE IF NOT EXISTS equity (ts REAL PRIMARY KEY, value REAL);
         """)
         if self.get("cash") is None:
             self.put("cash", start)
             self.put("start", start)
             self.put("fees", 0.0)
+            self.put("created", time.time())
         self.con.commit()
 
     def get(self, k):
@@ -128,7 +130,25 @@ class PaperAccount:
             self.con.commit()
             return pnl
 
+    # ---- long-run tracking (survives restarts)
+    def snapshot(self, value: float) -> None:
+        with self.lock:
+            self.con.execute("INSERT OR REPLACE INTO equity VALUES (?,?)", (time.time(), value))
+            self.con.commit()
+
+    def history(self, since: float = 0) -> list[tuple[float, float]]:
+        with self.lock:
+            return self.con.execute("SELECT ts, value FROM equity WHERE ts>=? ORDER BY ts", (since,)).fetchall()
+
+    def created(self) -> float:
+        c = self.get("created")
+        if c is None:  # older account files: use the first trade or now
+            r = self._rows("SELECT MIN(opened) t FROM trades")[0]["t"]
+            c = r or time.time()
+            self.put("created", c)
+        return c
+
     def reset(self) -> None:
         with self.lock:
-            self.con.executescript("DELETE FROM kv; DELETE FROM positions; DELETE FROM trades;")
+            self.con.executescript("DELETE FROM kv; DELETE FROM positions; DELETE FROM trades; DELETE FROM equity;")
             self.con.commit()

@@ -16,7 +16,9 @@ NEON = {"green": GREEN, "bold green": f"bold {GREEN}", "cyan": CYAN, "red": RED,
 IDLE = ("idle", "waiting", "starting", "waiting for candle", "warming up", "waiting for daily candle")
 BOT_COLORS = {"day": CYAN, "hourly": "#5fafff", "dip": "#af87ff", "risky": RED, "trend": GREEN,
               "rotation": AMBER, "btc-trend": "#ffd75f", "momentum": "#ff5fd7", "momentum-2": "#ff87af",
-              "momentum-20": "#d787ff", "rsi-revert": "#5fffd7", "blend": "#87ff5f", "blend-5": "#afff00"}
+              "momentum-20": "#d787ff", "rsi-revert": "#5fffd7", "blend": "#87ff5f", "blend-5": "#afff00",
+              "super-blend": "#00ff87", "regime": "#00d7ff", "regime-max": "#5f87ff", "vs-btc": "#ffaf00",
+              "volume-mom": "#ff875f", "trailing": "#d7ff5f"}
 
 
 def px(v: float) -> str:
@@ -166,7 +168,8 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     # leaderboard
     lb = Table(box=box.SIMPLE_HEAD, border_style=TEAL, header_style=f"bold {CYAN}", style="on black",
                expand=True, padding=(0, 1), show_edge=False)
-    for col in ("#", "BOT", "STRATEGY", "EQUITY", "P&L", "", "TRADES", "WIN", "FEES", "TIER", "OPEN", "STATUS"):
+    for col in ("#", "BOT", "STRATEGY", "EQUITY", "P&L", "", "7 DAYS", "MAX DROP", "TRADES", "WIN", "FEES", "TIER",
+                "OPEN", "DAYS", "STATUS"):
         lb.add_column(col, justify="left" if col in ("BOT", "STRATEGY", "", "STATUS") else "right",
                       no_wrap=True, overflow="ellipsis")
     medals = ["►1", " 2", " 3"]
@@ -180,16 +183,30 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
                    Text(bot.s.bot.upper(), f"bold {col}"), Text(bot.s.describe(), DIM),
                    Text(f"${eq:,.2f}", f"bold {WHITE}"),
                    Text(f"{'▲' if pnl >= 0 else '▼'}{abs(pct):.2%}", GREEN if pnl >= 0 else RED), bar,
+                   Text(f"{bot.b.stats.get('d7', 0):+.1%}", GREEN if bot.b.stats.get('d7', 0) >= 0 else RED),
+                   Text(f"{bot.b.stats.get('maxdd', 0):.1%}", RED),
                    str(st["n"]), f"{st['wins'] / st['n']:.0%}" if st["n"] else "-",
                    Text(f"${bot.acct.fees:,.2f}", AMBER), str(bot.b.tier or 1), str(len(bot.acct.positions())),
+                   f"{bot.b.stats.get('days', 0):.1f}",
                    Text(bot.b.status["TRADER"] if bot.b.status["TRADER"] != "waiting" else bot.b.status["STRATEGY"],
                         GREEN if bot.b.status["TRADER"] not in IDLE else DIM))
+
+    bench = getattr(mk, "benchmark", None)
+    q = mk.feed.quote("BTC/USD")
+    if bench and q:
+        b_pct = q["last"] / bench["btc"] - 1
+        days = (time.time() - bench["since"]) / 86400
+        lb.add_row(Text("--", DIM), Text("HOLD BTC", f"bold {WHITE}"), Text("benchmark: buy BTC on day 1, do nothing", DIM),
+                   Text(f"${1000 * (1 + b_pct):,.2f}", WHITE),
+                   Text(f"{'▲' if b_pct >= 0 else '▼'}{abs(b_pct):.2%}", GREEN if b_pct >= 0 else RED),
+                   gauge(min(1, abs(b_pct) * 10), 10, GREEN if b_pct >= 0 else RED), "", "", "", "", "", "", "",
+                   f"{days:.1f}", Text("the bar to beat", DIM))
 
     # each bot: equity sparkline-chart + its latest lines
     n = len(bots)
     cols = 2 if W < 170 else 3
     grid_rows = (n + cols - 1) // cols
-    avail = max(8, H - 7 - 1 - (n + 4) - 8)
+    avail = max(8, H - 7 - 1 - (n + 5) - 8)
     cell_h = max(6, avail // grid_rows)
     cell_w = W // cols
 
@@ -208,7 +225,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
 
     lay = Layout()
     lay.split_column(Layout(name="top", size=7), Layout(_tape(mk, bots, W), size=1),
-                     Layout(hud_panel(lb, "LEADERBOARD", up_any, "who's winning"), size=n + 4),
+                     Layout(hud_panel(lb, "LEADERBOARD", up_any, "who's winning"), size=n + 5),
                      Layout(name="grid"), Layout(name="market", size=6))
     lay["top"].split_row(Layout(hud_panel(title, "BOT TOURNAMENT", subtitle="fake money · real fees"), size=36),
                          Layout(hud_panel(status, "MARKET")))

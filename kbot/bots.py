@@ -35,6 +35,7 @@ class Board:
     counts: dict = field(default_factory=lambda: dict(checks=0, signals=0, vetoed=0, buys=0, missed=0))
     tier: int = 0
     eq_hist: list = field(default_factory=list)
+    stats: dict = field(default_factory=dict)       # long-run stats, refreshed every minute
     started: float = field(default_factory=time.time)
 
     def log(self, bot: str, msg: str, style: str = "white") -> None:
@@ -366,6 +367,21 @@ class Bot:
                 b.log("TRADER", f"{p['symbol']} moving up: stop moved to break-even", "cyan")
             if reason:
                 self._close(p, bids, bid, reason)
+
+    def refresh_stats(self) -> None:
+        """Long-run numbers for the dashboard (from the saved equity history)."""
+        acct, now = self.acct, time.time()
+        hist = acct.history()
+        eq = acct.equity()
+        vals = [v for _, v in hist] + [eq]
+        peak, dd = acct.start, 0.0
+        for v in vals:
+            peak = max(peak, v)
+            dd = min(dd, v / peak - 1)
+        week = [v for t, v in hist if t >= now - 7 * 86400]
+        self.b.stats = dict(days=(now - acct.created()) / 86400, maxdd=dd,
+                            d7=(eq / week[0] - 1) if week else 0.0)
+        self.b.eq_hist = vals
 
     def step(self, mk: Market) -> None:
         approved = self.risk(mk, self.strategy(mk))

@@ -469,7 +469,7 @@ def run_lab(m: Market, fee_pct: float | None = None, warm: int = 200, maker: boo
     start = warm
     split = start + int((len(m.dates) - start) * 0.6)
     results = []
-    for fam, params, W in strategies(m):
+    for fam, params, W in itertools.chain(strategies(m), strategies_v2(m)):
         daily, turnover, entries, expo = simulate(m, W, fee_pct, maker=maker)
         r = Result(f"{fam} {params}", fam, params, np.cumprod(1 + daily[start:]), turnover, entries, expo)
         r.stats = evaluate(m, daily, start, split)
@@ -514,4 +514,224 @@ def weights_for(m: Market, spec: dict) -> np.ndarray:
         return w_sma(m, spec["univ"], spec["n"])
     if k == "blend":
         return sum(weights_for(m, p) for p in spec["parts"]) / len(spec["parts"])
+    if k == "score_rotation":
+        return _rotate(m, score_of(m, spec["score"], spec["lookback"]), spec["top"], spec.get("reb", 1),
+                       spec["filt"], spec["univ"], trail=spec.get("trail", 0.0))
+    if k == "regime":
+        return w_regime(m, spec["mom"], spec["rsi"], spec["filt"])
+    if k == "crash":
+        return w_crash(m, spec["coin"], spec["drop"], spec["rebound"], spec["max_days"])
+    if k == "reversal":
+        return w_reversal(m, spec["top"], spec["univ"], spec["filt"])
+    if k == "squeeze":
+        return w_squeeze(m, spec["univ"], spec["q"], spec["filt"])
+    if k == "leadlag":
+        return w_leadlag(m, spec["top"], spec["univ"], spec["hold_sma"])
+    if k == "riskmom":
+        return w_riskmom(m, spec["top"], spec["lookback"], spec["filt"], spec["univ"], spec["target"])
     raise ValueError(k)
+
+
+# ================================================================ NEW IDEAS (round 2)
+def _btc_up(m: Market, n: int) -> np.ndarray:
+    b = m.idx("BTC/USD")
+    return m.C[:, b] > sma(m.C, n)[:, b] if n else np.ones(len(m.C), bool)
+
+
+def _rotate(m: Market, score: np.ndarray, top=1, reb=1, filt=100, univ="top30", buffer=0, trail=0.0):
+    """Generic rotation: every `reb` days hold the `top` coins with the highest positive `score`
+    (inside `univ`), only while BTC is above its `filt`-day average. trail=0.2: also sell a coin
+    early if it falls 20% from its best price since we bought it (re-buy only after a new pick)."""
+    C = m.C
+    sc = np.where(universe(m, univ), score, np.nan)
+    W = np.zeros_like(C)
+    cur = np.zeros(C.shape[1])
+    peak = np.zeros(C.shape[1])
+    stopped = set()
+    days = (m.dates // 86400).astype(int)
+    for i in range(len(C)):
+        if days[i] % reb == 0:
+            row = sc[i]
+            ok = np.isfinite(row) & (row > 0)
+            order = [b for b in np.argsort(-np.where(ok, row, -np.inf)) if ok[b]]
+            keep = set(order[:top + buffer])
+            held = [j for j in np.nonzero(cur)[0] if j in keep]
+            new = held + [b for b in order if b not in held and b not in stopped][:max(0, top - len(held))]
+            stopped &= set(order[:top + buffer])  # a stopped coin can come back once it drops out and returns
+            nxt = np.zeros(C.shape[1])
+            nxt[new[:top]] = 1 / top
+            for j in np.nonzero(nxt)[0]:
+                if cur[j] == 0:
+                    peak[j] = C[i, j]
+            cur = nxt
+        if trail:
+            for j in np.nonzero(cur)[0]:
+                peak[j] = max(peak[j], C[i, j]) if np.isfinite(C[i, j]) else peak[j]
+                if np.isfinite(C[i, j]) and C[i, j] < peak[j] * (1 - trail):
+                    cur[j] = 0
+                    stopped.add(j)
+        W[i] = cur
+    return W * _btc_up(m, filt)[:, None]
+
+
+def score_of(m: Market, kind: str, lb: int = 30) -> np.ndarray:
+    C, H, V = m.C, m.H, m.V
+    if kind == "ret":
+        return ret(C, lb)
+    if kind == "accel":       # recent half of the window beat the older half: the rise is speeding up
+        h = max(2, lb // 2)
+        r_new = ret(C, h)
+        r_old = np.full_like(C, np.nan)
+        r_old[h:] = ret(C, h)[:-h]
+        return np.where(r_new > 0, r_new - r_old, np.nan)
+    if kind == "high":        # close to its lb-day high (and up over the window)
+        hi = rolling(H, lb, np.nanmax)
+        return np.where(ret(C, lb) > 0, C / hi, np.nan)
+    if kind == "volsurge":    # up over the window on rising volume
+        v_short = sma(np.nan_to_num(V), max(2, lb // 4))
+        v_long = sma(np.nan_to_num(V), lb)
+        with np.errstate(all="ignore"):
+            return np.where(ret(C, lb) > 0, ret(C, lb) * (v_short / v_long), np.nan)
+    if kind == "vsbtc":       # beat BTC over the window
+        r = ret(C, lb)
+        return r - r[:, [m.idx("BTC/USD")]]
+    if kind == "vote":        # average rank across 7/14/30/60-day returns
+        ranks = []
+        for n in (7, 14, 30, 60):
+            r = ret(C, n)
+            rk = np.argsort(np.argsort(np.where(np.isfinite(r), r, -np.inf), axis=1), axis=1).astype(float)
+            ranks.append(np.where(np.isfinite(r), rk, np.nan))
+        avg = np.nanmean(ranks, axis=0)
+        return np.where(ret(C, 30) > 0, avg + 1, np.nan)
+    if kind == "newlisting":  # momentum, but only coins listed in the last ~6 months
+        first = np.argmax(np.isfinite(C), axis=0)
+        age = np.arange(len(C))[:, None] - first[None, :]
+        return np.where((age <= 180) & (age >= 14), ret(C, lb), np.nan)
+    raise ValueError(kind)
+
+
+def w_regime(m: Market, mom: dict, rsi_spec: dict, filt=100):
+    """Momentum while BTC is above its average; the RSI dip-buyer while it's below (never idle)."""
+    up = _btc_up(m, filt)[:, None]
+    wm = weights_for(m, dict(mom, filt=0))
+    wr = weights_for(m, rsi_spec)
+    return np.where(up, wm, wr)
+
+
+def w_crash(m: Market, coin="BTC/USD", drop=0.25, rebound=0.20, max_days=60):
+    """Buy after a crash of `drop` from the 30-day high; sell after a `rebound` gain or `max_days`."""
+    j = m.idx(coin)
+    c, h = m.C[:, j], rolling(m.H[:, [j]], 30, np.nanmax)[:, 0]
+    W = np.zeros_like(m.C)
+    entry, held_for = None, 0
+    for i in range(len(c)):
+        if entry is None and np.isfinite(c[i]) and c[i] < h[i] * (1 - drop):
+            entry, held_for = c[i], 0
+        elif entry is not None:
+            held_for += 1
+            if c[i] >= entry * (1 + rebound) or held_for >= max_days:
+                entry = None
+        W[i, j] = 1.0 if entry is not None else 0.0
+    return W
+
+
+def w_reversal(m: Market, top=3, univ="top10", filt=100):
+    """Buy yesterday's biggest losers among liquid coins, hold one day."""
+    loss = -ret(m.C, 1)
+    W = np.zeros_like(m.C)
+    sc = np.where(universe(m, univ), loss, np.nan)
+    for i in range(len(m.C)):
+        row = sc[i]
+        ok = np.isfinite(row) & (row > 0)
+        best = [b for b in np.argsort(-np.where(ok, row, -np.inf))[:top] if ok[b]]
+        W[i, best] = 1 / top
+    return W * _btc_up(m, filt)[:, None]
+
+
+def w_squeeze(m: Market, univ="top20", q=0.2, filt=0):
+    """Volatility squeeze: when a coin's Bollinger band width is in its lowest `q` of the last 120 days
+    and price breaks above the upper band, buy; sell when it closes back below its 20-day average."""
+    C = m.C
+    mid = sma(C, 20)
+    sd = rolling(C, 20, np.nanstd)
+    with np.errstate(all="ignore"):
+        bw = 2 * sd / mid
+    lo = rolling(bw, 120, lambda w, axis: np.nanquantile(w, q, axis=axis))
+    squeezed = np.zeros_like(C, bool)
+    squeezed[1:] = (bw <= lo)[:-1]
+    sq_recent = rolling(squeezed.astype(float), 5, np.nanmax) > 0
+    W = slots(stateful(sq_recent & (C > mid + 2 * sd), C < mid), universe(m, univ))
+    return W * _btc_up(m, filt)[:, None]
+
+
+def w_leadlag(m: Market, top=3, univ="top30", hold_sma=20):
+    """When BTC breaks a 20-day high, hold the `top` coins that historically move the most with BTC
+    (highest beta), until BTC closes below its 20-day average."""
+    C = m.C
+    b = m.idx("BTC/USD")
+    lr = np.diff(np.log(C), axis=0, prepend=np.nan)
+    beta = np.full_like(C, np.nan)
+    for i in range(60, len(C)):
+        x = lr[i - 59:i + 1, b]
+        Y = lr[i - 59:i + 1]
+        okx = np.isfinite(x)
+        xv = x[okx] - x[okx].mean()
+        if xv.var() == 0:
+            continue
+        Yv = Y[okx]
+        with np.errstate(all="ignore"):
+            beta[i] = np.nanmean((Yv - np.nanmean(Yv, axis=0)) * xv[:, None], axis=0) / xv.var()
+    hi = np.full(len(C), np.nan)
+    hi[1:] = rolling(m.H[:, [b]], 20, np.nanmax)[:-1, 0]
+    on = stateful((C[:, b] > hi)[:, None], (C[:, b] < sma(C, hold_sma)[:, b])[:, None])[:, 0] > 0
+    sc = np.where(universe(m, univ), beta, np.nan)
+    sc[:, b] = np.nan
+    W = np.zeros_like(C)
+    for i in range(len(C)):
+        if on[i]:
+            row = sc[i]
+            ok = np.isfinite(row) & (row > 0)
+            best = [k for k in np.argsort(-np.where(ok, row, -np.inf))[:top] if ok[k]]
+            W[i, best] = 1 / top
+    return W
+
+
+def w_riskmom(m: Market, top=3, lb=30, filt=100, univ="top30", target=0.6):
+    """Momentum, but each pick is sized so a wild coin gets less money (target yearly volatility)."""
+    W = _rotate(m, score_of(m, "ret", lb), top, 1, filt, univ)
+    vol = rolling(np.diff(np.log(m.C), axis=0, prepend=np.nan), 20, np.nanstd) * math.sqrt(365)
+    with np.errstate(all="ignore"):
+        size = np.nan_to_num(np.clip(target / vol, 0, 1))
+    return W * size
+
+
+def strategies_v2(m: Market):
+    """Round 2: the new ideas. Kept to modest grids (more tries = more luck sneaking in)."""
+    for kind, top, lb, filt, univ, trail in itertools.product(
+            ("accel", "high", "volsurge", "vsbtc", "vote"), (1, 2, 3), (14, 30, 60), (50, 100), ("top20", "top30"),
+            (0.0, 0.2)):
+        if kind == "vote" and lb != 30:
+            continue
+        yield f"mom_{kind}", dict(top=top, lookback=lb, btc_filter=filt, univ=univ, trail=trail), \
+            _rotate(m, score_of(m, kind, lb), top, 1, filt, univ, trail=trail)
+    for top, lb, filt, trail in itertools.product((1, 2, 3), (14, 30), (50, 100), (0.0, 0.2)):
+        yield "mom_newlisting", dict(top=top, lookback=lb, btc_filter=filt, trail=trail), \
+            _rotate(m, score_of(m, "newlisting", lb), top, 1, filt, "top50", trail=trail)
+    for top, lb, univ, trail in itertools.product((1, 2), (21, 30), ("top20", "top30"), (0.15, 0.25)):
+        yield "mom_trailing", dict(top=top, lookback=lb, univ=univ, trail=trail), \
+            _rotate(m, score_of(m, "ret", lb), top, 1, 100, univ, trail=trail)
+    for top, lb, filt, (buy, sell) in itertools.product((1, 2), (21, 30), (50, 100), ((25, 70), (30, 60))):
+        mom = dict(kind="rotation", top=top, lookback=lb, reb=1, filt=0, univ="top30")
+        rs = dict(kind="rsi", univ="top20", buy_below=buy, sell_above=sell)
+        yield "regime_switch", dict(top=top, lookback=lb, btc_filter=filt, rsi=(buy, sell)), w_regime(m, mom, rs, filt)
+    for coin, drop, reb_, md in itertools.product(("BTC/USD", "ETH/USD"), (0.2, 0.3), (0.1, 0.2, 0.3), (30, 60)):
+        yield "crash_ladder", dict(coin=coin, drop=drop, rebound=reb_, max_days=md), w_crash(m, coin, drop, reb_, md)
+    for top, univ, filt in itertools.product((1, 3, 5), ("top10", "top20"), (0, 50, 100)):
+        yield "reversal_1d", dict(top=top, univ=univ, btc_filter=filt), w_reversal(m, top, univ, filt)
+    for univ, q, filt in itertools.product(("top10", "top20", "top30"), (0.1, 0.2), (0, 100)):
+        yield "squeeze", dict(univ=univ, q=q, btc_filter=filt), w_squeeze(m, univ, q, filt)
+    for top, univ, hs in itertools.product((2, 3, 5), ("top20", "top30"), (10, 20)):
+        yield "lead_lag", dict(top=top, univ=univ, hold_sma=hs), w_leadlag(m, top, univ, hs)
+    for top, lb, filt, tv in itertools.product((2, 3, 5), (21, 30), (50, 100), (0.6, 1.0)):
+        yield "risk_sized_mom", dict(top=top, lookback=lb, btc_filter=filt, target_vol=tv), \
+            w_riskmom(m, top, lb, filt, "top30", tv)

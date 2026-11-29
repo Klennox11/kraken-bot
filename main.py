@@ -10,7 +10,8 @@
     uv run main.py reset --bot day       wipe one bot's paper account (--bot all = every bot)
 
 Bots: day, hourly, dip, risky, trend, rotation, btc-trend,
-      and the strategy-lab winners: momentum, momentum-2, momentum-20, rsi-revert, blend, blend-5
+      strategy-lab winners: momentum, momentum-2, momentum-20, rsi-revert, blend, blend-5,
+      round 2: super-blend, regime, regime-max, vs-btc, volume-mom, trailing
     uv run main.py lab --months          test ~1,100 strategy variants with honesty checks
     uv run main.py history               13-year weekly check of the lab winners, year by year
 """
@@ -272,8 +273,11 @@ def cmd_history(a) -> None:
 
     def weekly(spec):  # translate daily settings to weekly bars (7 days = 1 week)
         spec = dict(spec)
-        if spec["kind"] == "rotation":
-            spec.update(lookback=max(2, round(spec["lookback"] / 7)), filt=max(2, round(spec["filt"] / 7)), reb=1)
+        if spec["kind"] in ("rotation", "score_rotation"):
+            spec.update(lookback=max(2, round(spec["lookback"] / 7)),
+                        filt=max(2, round(spec["filt"] / 7)) if spec["filt"] else 0, reb=1)
+        elif spec["kind"] == "regime":
+            spec.update(mom=weekly(spec["mom"]), rsi=weekly(spec["rsi"]), filt=max(2, round(spec["filt"] / 7)))
         elif spec["kind"] == "sma":
             spec["n"] = max(2, round(spec["n"] / 7))
         elif spec["kind"] == "rsi":
@@ -365,7 +369,12 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> 
             for s in bots_settings]
     always = {c for s in bots_settings for c in s.only_coins}
     mk = Market(bots_settings[0], market_board, {s.interval for s in bots_settings})
-    last = dict(universe=0.0, strat=0.0, eq=0.0, tier=0.0)
+    last = dict(universe=0.0, strat=0.0, eq=0.0, tier=0.0, stats=0.0)
+    from kbot.paper import ROOT
+    import json as _json
+    bench_f = ROOT / "arena_benchmark.json"   # BTC price when the arena first started
+    for bot in bots:
+        bot.refresh_stats()
     stop_at = time.time() + minutes * 60 if minutes else None
     view = (lambda: render_arena(bots, mk)) if arena else (lambda: render(bots[0], mk))
     with Live(console=console, refresh_per_second=2, get_renderable=view, screen=False):
@@ -391,10 +400,19 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> 
                 except Exception as e:
                     market_board.log("MARKET", f"error: {type(e).__name__}: {str(e)[:70]}", "red")
                     last["universe"] = min(last["universe"], now - bots_settings[0].universe_refresh_s + 30)
-                if now - last["eq"] >= 10:
+                if now - last["eq"] >= 600:  # save every bot's value every 10 min (charts survive restarts)
                     last["eq"] = now
                     for bot in bots:
-                        bot.b.eq_hist.append(bot.acct.equity())
+                        bot.acct.snapshot(bot.acct.equity())
+                if now - last["stats"] >= 60:
+                    last["stats"] = now
+                    for bot in bots:
+                        bot.refresh_stats()
+                    q = mk.feed.quote("BTC/USD")
+                    if q and not bench_f.exists():
+                        bench_f.write_text(_json.dumps({"btc": q["last"], "since": now}))
+                    if bench_f.exists():
+                        mk.benchmark = _json.loads(bench_f.read_text())
                 time.sleep(0.25)
         except KeyboardInterrupt:
             pass
@@ -499,7 +517,7 @@ def main() -> None:
     x = sub.add_parser("arena", help="ALL bots live at once with a leaderboard")
     common(x, one_bot=False)
     x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
-    x.add_argument("--all", action="store_true", help="all 13 bots (default: the 7 lab winners)")
+    x.add_argument("--all", action="store_true", help="every bot (default: the 10 best)")
     x.add_argument("--minutes", type=float, help="stop after N minutes")
     x.set_defaults(func=cmd_arena)
     sub.add_parser("compare", help="live paper results of every bot").set_defaults(func=cmd_compare)

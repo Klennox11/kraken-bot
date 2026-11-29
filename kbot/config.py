@@ -74,10 +74,38 @@ PROFILES = {
                         dict(kind="rotation", top=2, lookback=21, reb=1, filt=100, univ="top30"),
                         dict(kind="rotation", top=1, lookback=30, reb=1, filt=100, univ="top20", score="riskadj"),
                         dict(kind="rsi", univ="top20", buy_below=25, sell_above=70)])),
-}
 
-# the arena's default lineup: the lab winners + the original BTC-TREND
-ARENA_DEFAULT = ["btc-trend", "momentum", "momentum-2", "momentum-20", "rsi-revert", "blend", "blend-5"]
+    # ---- round 2 winners (new ideas)
+    # momentum when BTC is strong, RSI dip-buying when BTC is weak, so the money is never idle
+    "regime": dict(strategy="lab", interval=1440, exit="weights", max_positions=20,
+                   lab=dict(kind="regime", mom=dict(kind="rotation", top=2, lookback=30, reb=1, filt=0, univ="top30"),
+                            rsi=dict(kind="rsi", univ="top20", buy_below=25, sell_above=70), filt=100)),
+    # same, all-in on 1 coin, faster BTC switch (bigger swings)
+    "regime-max": dict(strategy="lab", interval=1440, exit="weights", max_positions=20,
+                       lab=dict(kind="regime", mom=dict(kind="rotation", top=1, lookback=30, reb=1, filt=0,
+                                                         univ="top30"),
+                                rsi=dict(kind="rsi", univ="top20", buy_below=25, sell_above=70), filt=50)),
+    # the coin beating BTC by the most over 30 days, 20% trailing stop
+    "vs-btc": dict(strategy="lab", interval=1440, exit="weights", max_positions=1,
+                   lab=dict(kind="score_rotation", score="vsbtc", top=1, lookback=30, filt=50, univ="top20",
+                            trail=0.2)),
+    # up over 30 days on surging volume, 20% trailing stop
+    "volume-mom": dict(strategy="lab", interval=1440, exit="weights", max_positions=1,
+                       lab=dict(kind="score_rotation", score="volsurge", top=1, lookback=30, filt=100, univ="top20",
+                                trail=0.2)),
+    # top 2 by 30-day momentum, sell any that falls 25% from its peak
+    "trailing": dict(strategy="lab", interval=1440, exit="weights", max_positions=2,
+                     lab=dict(kind="score_rotation", score="ret", top=2, lookback=30, filt=100, univ="top30",
+                              trail=0.25)),
+}
+PROFILES["super-blend"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=30,
+                               lab=dict(kind="blend", parts=[PROFILES[k]["lab"] for k in
+                                                             ("regime", "vs-btc", "volume-mom", "trailing")]
+                                        + [PROFILES["rsi-revert"]["lab"]]))
+
+# the arena's default lineup: the 10 best
+ARENA_DEFAULT = ["super-blend", "regime", "regime-max", "vs-btc", "volume-mom", "trailing",
+                 "blend-5", "momentum", "rsi-revert", "btc-trend"]
 
 
 @dataclass
@@ -177,6 +205,12 @@ class Settings:
             return f"daily, {spec['univ']} above {spec['n']}-day average"
         if k == "blend":
             return f"daily, equal blend of {len(spec['parts'])} lab strategies"
+        if k == "regime":
+            return (f"daily, BTC>{spec['filt']}d: top {spec['mom']['top']} momentum; else RSI dip-buying")
+        if k == "score_rotation":
+            name = {"vsbtc": "beat-BTC", "volsurge": "volume-surge", "ret": "plain"}.get(spec["score"], spec["score"])
+            return (f"daily, best {spec['top']} {name} momentum {spec['lookback']}d, "
+                    f"{spec['trail']:.0%} trailing stop, BTC>{spec['filt']}d")
         return "lab strategy"
 
     def round_trip_cost_pct(self, spread_bps: float) -> float:
