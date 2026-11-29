@@ -92,9 +92,9 @@ class Market:
                 self.feed.load_history(sym, self.hist_rest.candles(sym, iv, max_age_s=iv * 60), iv)
                 self.warmed[iv].add(sym)
                 done += 1
-                if done % 10 == 0 or not self.history_q:
-                    self.b.log("MARKET", f"history loaded: {done} downloads done, {len(self.history_q)} to go",
-                               "grey50")
+                if not self.history_q:  # one line when finished (not one every 10 coins)
+                    self.b.log("MARKET", f"price history ready: {done} coin downloads", "grey50")
+                    done = 0
             except Exception as e:
                 self.b.log("MARKET", f"{sym} history failed ({type(e).__name__}), retrying", "red")
                 self.history_q.append((sym, iv))
