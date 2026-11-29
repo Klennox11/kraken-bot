@@ -6,6 +6,7 @@
     uv run main.py arena                 run ALL bots live at once, with a leaderboard
     uv run main.py run --bot day         run one bot live with its own dashboard
     uv run main.py compare               paper results of every bot so far
+    uv run main.py holdings              what every bot owns right now
     uv run main.py trades                every buy and sell (add --csv to save a spreadsheet)
     uv run main.py report --bot day      one bot's paper results
     uv run main.py reset --bot day       wipe one bot's paper account (--bot all = every bot)
@@ -567,6 +568,32 @@ def cmd_compare(a) -> None:
     console.print(hud_panel(t, "LIVE PAPER RESULTS: ALL BOTS"))
 
 
+def cmd_holdings(a) -> None:
+    """What every bot owns right now: coin, dollars, share of the account, price paid, latest price, P&L."""
+    from kbot.paper import PaperAccount, db_for
+    names = [a.bot] if a.bot != "all" else list(PROFILES)
+    shown = 0
+    for n in names:
+        f = db_for(n)
+        if not f.exists():
+            continue
+        acct = PaperAccount(Settings().start_balance, f)
+        pos = sorted(acct.positions(), key=lambda p: -p["qty"] * p["last"])
+        eq = acct.equity()
+        t = table("Coin", "Value", "% of account", "Paid", "Latest", "P&L")
+        for p in pos:
+            val = p["qty"] * p["last"]
+            pnl = val - p["cost"]
+            t.add_row(Text(p["symbol"].split("/")[0], f"bold {WHITE}"), f"${val:,.2f}", f"{val / eq:.0%}",
+                      f"{p['entry']:.6g}", f"{p['last']:.6g}", colored(pnl, f"${pnl:+,.2f} ({pnl / p['cost']:+.1%})"))
+        t.add_row(Text("cash", DIM), f"${acct.cash:,.2f}", f"{acct.cash / eq:.0%}", "", "", "")
+        console.print(hud_panel(t, f"{n.upper()} · ${eq:,.2f} · {len(pos)} coins"))
+        shown += 1
+    if not shown:
+        console.print(Text("No bot accounts yet: start the arena first.", AMBER))
+    console.print(Text("Latest = the last price the arena saw (it updates while the arena runs).", DIM))
+
+
 def cmd_trades(a) -> None:
     """Every buy and sell of every bot (or one bot), oldest first. Use --csv to save a spreadsheet."""
     import csv
@@ -683,6 +710,9 @@ def main() -> None:
     x.add_argument("--minutes", type=float, help="stop after N minutes")
     x.set_defaults(func=cmd_arena)
     sub.add_parser("compare", help="live paper results of every bot").set_defaults(func=cmd_compare)
+    x = sub.add_parser("holdings", help="what every bot owns right now")
+    x.add_argument("--bot", choices=bot_names + ["all"], default="all")
+    x.set_defaults(func=cmd_holdings)
     x = sub.add_parser("trades", help="every buy and sell (scrollable), or --csv for Excel")
     x.add_argument("--bot", choices=bot_names + ["all"], default="all")
     x.add_argument("--csv", action="store_true", help="save to trades.csv")
