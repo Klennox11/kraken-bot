@@ -655,10 +655,28 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
         tr.append(msg.split(" (fee")[0] + "\n", "green" if msg.startswith("BUY") else ("cyan" if msg.startswith("SELL") else "grey50"))
     if not tr.plain:
         tr.append("no trades yet", "grey50")
+    # ---- right side: today's biggest movers (24h) + the last few market lines
     market = Text()
-    for ts, msg, style in list(mk.b.logs["MARKET"])[-lines:]:
-        market.append(f"{ts[:5]}  ", "grey50")
-        market.append(msg + "\n", "grey70")
+    trad = [x for x in mk.markets if x["tradable"]]
+    held = {p["symbol"] for bot in bots for p in bot.acct.positions()}
+    n_mv = max(3, min(6, (lines - 6) // 2))
+    for label, picks in (("BIGGEST GAINERS (24h)", sorted(trad, key=lambda x: -x["change_pct"])[:n_mv]),
+                         ("BIGGEST LOSERS (24h)", sorted(trad, key=lambda x: x["change_pct"])[:n_mv])):
+        market.append(label + "\n", "bold grey70")
+        for x in picks:
+            q = mk.feed.quote(x["symbol"])
+            last = q["last"] if q else x["last"]
+            market.append(f"  {x['base']:<9}", "bold white" if x["symbol"] in held else "white")
+            market.append(f"{'$' + px(last):>12}  ", "grey70")
+            market.append(f"{x['change_pct']:+6.1f}%", "green" if x["change_pct"] >= 0 else "red")
+            market.append("  ◄ held by a bot\n" if x["symbol"] in held else "\n", "cyan")
+        market.append("\n")
+    if not trad:
+        market.append("loading coin list...\n\n", "grey50")
+    market.append("LOG\n", "bold grey70")
+    for ts, msg, style in list(mk.b.logs["MARKET"])[-max(2, lines - 2 * n_mv - 6):]:
+        market.append(f"  {ts[:5]}  ", "grey50")
+        market.append(msg + "\n", "grey50")
 
     def frame(body, title):
         return Panel(body, title=Text(title, "bold grey70"), title_align="left", border_style="grey30",
@@ -673,5 +691,5 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     lay["bottom"].split_row(
         Layout(frame(tr, "RECENT TRADES  (newest first · ↑↓ PgUp PgDn to scroll · End = live)" if not off
                      else f"RECENT TRADES  (scrolled {off} · End = live)"), ratio=3),
-        Layout(frame(market, "MARKET"), ratio=2))
+        Layout(frame(market, "MARKET MOVERS"), ratio=2))
     return lay
