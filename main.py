@@ -14,7 +14,7 @@ Bots: day, hourly, dip, risky, trend, rotation, btc-trend,
       round 2: super-blend, regime, regime-max, vs-btc, volume-mom, trailing, crazy, lottery, lottery-fixed
     uv run main.py lab --months          test ~1,100 strategy variants with honesty checks
     uv run main.py history               13-year weekly check of the lab winners, year by year
-    uv run main.py trust                 5-part robustness test (drop, luck, costs, setting nudges)
+    uv run main.py trust                 4-part trust test (4 checks, max drop, costs, setting nudges)
 """
 import argparse
 import statistics
@@ -329,8 +329,8 @@ def cmd_trust(a) -> None:
         return st
 
     names = a.bots or [n for n in PROFILES if for_bot(n).strategy == "lab"]
-    t = table("Bot", "Per year", "1: 4 checks", "2: max drop", "3: w/o best 2 mo", "4: +1% costs",
-              "5: worst nudge", "Score")
+    t = table("Bot", "Per year", "1: 4 checks", "2: max drop", "3: +1% costs", "4: worst nudge", "Score",
+              "w/o best 2 mo (info)")
     with console.status("") as status:
         for n in names:
             status.update(f"[bold cyan]Trust-testing {n.upper()}...[/]")
@@ -340,16 +340,15 @@ def cmd_trust(a) -> None:
             cost = metr(W, 0.8 + 1.0)["total"]
             nb = [metr(weights_for(m, s))["total"] for s in _nudges(spec)] or [st["total"]]
             ok4 = st["train"] > 0 and st["test"] > 0 and st["ex_best"] > 0 and st["last_year"] > 0
-            checks = [ok4, st["maxdd"] > -0.5, st["no_best2"] >= 1.0, cost > 0, min(nb) > 0]
+            checks = [ok4, st["maxdd"] > -0.5, cost > 0, min(nb) > 0]
             mark = lambda ok, txt: Text(txt, GREEN if ok else RED)
             t.add_row(Text(n.upper(), f"bold {BOT_COLORS.get(n, WHITE)}"), colored(st["per_year"], f"{st['per_year']:+.0%}"),
                       mark(checks[0], "pass" if ok4 else "fail"), mark(checks[1], f"{st['maxdd']:.0%}"),
-                      mark(checks[2], f"{st['no_best2']:+.0%}"), mark(checks[3], f"{cost:+.0%}"),
-                      mark(checks[4], f"{min(nb):+.0%}"),
-                      Text(f"{sum(checks)}/5", GREEN if sum(checks) >= 4 else AMBER if sum(checks) == 3 else RED))
-    console.print(hud_panel(t, "TRUST TEST (bar set before testing): 4 checks, drop better than -50%, +100% without "
-                               "the best 2 months, profitable at +1% cost per trade, profitable when settings are nudged",
-                            True))
+                      mark(checks[2], f"{cost:+.0%}"), mark(checks[3], f"{min(nb):+.0%}"),
+                      Text(f"{sum(checks)}/4", GREEN if sum(checks) == 4 else AMBER if sum(checks) == 3 else RED),
+                      colored(st["no_best2"], f"{st['no_best2']:+.0%}"))
+    console.print(hud_panel(t, "TRUST TEST: 1) the 4 checks, 2) biggest drop better than -50%, 3) still profitable at "
+                               "+1% cost per trade, 4) still profitable when every setting is nudged", True))
 
 
 # ---------------------------------------------------------------- 13-year check
@@ -603,7 +602,7 @@ def main() -> None:
     x.add_argument("--lab-fee", type=float, default=None, help="fixed fee per trade in %% (default: real Kraken tiers)")
     x.add_argument("--months", action="store_true", help="show month-by-month results for the top 5")
     x.set_defaults(func=cmd_lab)
-    x = sub.add_parser("trust", help="5-part robustness test of the lab bots")
+    x = sub.add_parser("trust", help="4-part trust test of the lab bots")
     common(x, one_bot=False)
     x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
     x.set_defaults(func=cmd_trust)

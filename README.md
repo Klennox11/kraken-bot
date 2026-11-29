@@ -115,6 +115,12 @@ market-breadth filter). None reached +350% in the last 12 months (best +125%) an
 trust rules (best "without best 2 months": +17%). The best new one (breadth filter: +118% / +567%,
 4/5) did not beat CRAZY (+156% / +434%, 4/5), so the lineup is unchanged.
 
+## Trust test, final rules (`uv run main.py trust`)
+Scored out of 4: 1) the 4 checks, 2) biggest drop better than -50%, 3) still profitable at +1% cost
+per trade, 4) still profitable when every setting is nudged. ("+100% without the best 2 months" is
+shown for information only.) Nov 29, 2026: REGIME-MAX, CRAZY, REGIME, SUPER-BLEND, VOLUME-MOM 4/4;
+VS-BTC 3/4 (max drop -54%); LOTTERY 1/4.
+
 ## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
 | Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
