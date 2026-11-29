@@ -115,6 +115,14 @@ PROFILES["lottery"] = dict(strategy="lab", interval=1440, exit="weights", max_po
                                     mom=dict(kind="score_rotation", score="ret", top=1, lookback=3, filt=0,
                                              univ="top100", trail=0.10),
                                     rsi=dict(kind="rsi", univ="top20", buy_below=25, sell_above=70)))
+# LOTTERY-FIXED: LOTTERY's flaws fixed by design (several lookbacks averaged, 2 coins, liquid
+# top-30 only, volatility brake). Backtest: ~+120%/yr, max drop -23%. Fixing the flaws removed the
+# 500%: what was left looks like the other momentum bots, and its volatility brake trades so often
+# that +1% cost per trade turns it to -67% (trust score 3/5), so it is NOT in the arena lineup.
+PROFILES["lottery-fixed"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=20,
+                                 lab=dict(kind="ensemble", lookbacks=[3, 7, 14, 30], top=2, univ="top30", buffer=0,
+                                          filt=50, vol_brake=0.8,
+                                          rsi=dict(kind="rsi", univ="top20", buy_below=25, sell_above=70)))
 PROFILES["super-blend"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=30,
                                lab=dict(kind="blend", parts=[PROFILES[k]["lab"] for k in
                                                              ("regime", "vs-btc", "volume-mom", "trailing")]
@@ -227,6 +235,9 @@ class Settings:
             mom = spec["mom"]
             return (f"daily, BTC>{spec['filt']}d: best {mom['top']} of {mom['univ']} by {mom['lookback']}d run"
                     f"{f', {trail:.0%} trail' if trail else ''}; else RSI dip-buying")
+        if k == "ensemble":
+            return (f"daily, best {spec['top']} of {spec['univ']} by {'/'.join(map(str, spec['lookbacks']))}d runs, "
+                    f"vol brake; else RSI dip-buying")
         if k == "score_rotation":
             name = {"vsbtc": "beat-BTC", "volsurge": "volume-surge", "ret": "plain"}.get(spec["score"], spec["score"])
             return (f"daily, best {spec['top']} {name} momentum {spec['lookback']}d, "

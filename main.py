@@ -11,9 +11,10 @@
 
 Bots: day, hourly, dip, risky, trend, rotation, btc-trend,
       strategy-lab winners: momentum, momentum-2, momentum-20, rsi-revert, blend, blend-5,
-      round 2: super-blend, regime, regime-max, vs-btc, volume-mom, trailing, crazy, lottery
+      round 2: super-blend, regime, regime-max, vs-btc, volume-mom, trailing, crazy, lottery, lottery-fixed
     uv run main.py lab --months          test ~1,100 strategy variants with honesty checks
     uv run main.py history               13-year weekly check of the lab winners, year by year
+    uv run main.py trust                 5-part robustness test (drop, luck, costs, setting nudges)
 """
 import argparse
 import statistics
@@ -251,6 +252,104 @@ def cmd_lab(a) -> None:
             mt.add_row(mon, *(colored(p.stats["monthly"][k][1], f"{p.stats['monthly'][k][1]:+.1%}")
                               if k < len(p.stats["monthly"]) else Text("-") for p in picks))
         console.print(hud_panel(mt, "MONTH BY MONTH: TOP 5 SURVIVORS"))
+
+
+# ---------------------------------------------------------------- 5-part trust test
+def _nudges(spec: dict) -> list[dict]:
+    """Copies of a strategy with each main setting moved one step (a robust strategy survives all)."""
+    import copy
+    out = []
+
+    def walk(s, path):
+        k = s.get("kind")
+        if k == "blend":
+            for i, p in enumerate(s["parts"]):
+                walk(p, path + [("parts", i)])
+            return
+        if k in ("regime", "ensemble"):
+            if k == "regime":
+                walk(s["mom"], path + [("mom", None)])
+            else:
+                out.append((path + [("top", None)], s["top"] + 1))
+            for f in (max(10, s["filt"] - 20), s["filt"] + 20):
+                out.append((path + [("filt", None)], f))
+            return
+        if k in ("rotation", "score_rotation"):
+            for lb in (max(3, int(s["lookback"] * 0.7)), int(s["lookback"] * 1.3) + 1):
+                out.append((path + [("lookback", None)], lb))
+            if s.get("filt"):
+                for f in (max(10, s["filt"] - 20), s["filt"] + 20):
+                    out.append((path + [("filt", None)], f))
+            out.append((path + [("top", None)], s["top"] + 1))
+        if k == "rsi":
+            for b in (s["buy_below"] - 5, s["buy_below"] + 5):
+                out.append((path + [("buy_below", None)], b))
+        if k == "sma":
+            for n in (int(s["n"] * 0.7), int(s["n"] * 1.3)):
+                out.append((path + [("n", None)], n))
+
+    walk(spec, [])
+    res = []
+    for path, val in out:
+        s = copy.deepcopy(spec)
+        node = s
+        for key, idx in path[:-1]:
+            node = node[key] if idx is None else node[key][idx]
+        node[path[-1][0]] = val
+        res.append(s)
+    return res
+
+
+def cmd_trust(a) -> None:
+    import numpy as np
+
+    from kbot import lab
+    from kbot.kraken import KrakenREST
+    from kbot.lab import evaluate, load_market, simulate, weights_for
+    rest = KrakenREST()
+    with console.status("[bold cyan]Getting coins + daily history...[/]"):
+        mk = [x for x in rest.markets(settings(a)) if x["tradable"]]
+        for x in mk:
+            try:
+                rest.candles(x["symbol"], 1440, max_age_s=CACHE_S)
+            except Exception:
+                pass
+    m = load_market({x["symbol"]: x["spread_bps"] for x in mk})
+    start = 200
+    split = start + int((len(m.dates) - start) * 0.6)
+    yrs = (m.dates[-1] - m.dates[start]) / 86400 / 365
+
+    def metr(W, fee=None):
+        d, *_ = simulate(m, W, fee)
+        st = evaluate(m, d, start, split)
+        st["ex_best"] = float(np.prod(1 + lab.simulate.last_ex_best[start:]) - 1)
+        v = sorted(x for _, x in st["monthly"])
+        st["no_best2"] = float(np.prod([1 + x for x in v[:-2]]) - 1)
+        st["per_year"] = (1 + st["total"]) ** (1 / yrs) - 1
+        return st
+
+    names = a.bots or [n for n in PROFILES if for_bot(n).strategy == "lab"]
+    t = table("Bot", "Per year", "1: 4 checks", "2: max drop", "3: w/o best 2 mo", "4: +1% costs",
+              "5: worst nudge", "Score")
+    with console.status("") as status:
+        for n in names:
+            status.update(f"[bold cyan]Trust-testing {n.upper()}...[/]")
+            spec = for_bot(n).lab
+            W = weights_for(m, spec)
+            st = metr(W)
+            cost = metr(W, 0.8 + 1.0)["total"]
+            nb = [metr(weights_for(m, s))["total"] for s in _nudges(spec)] or [st["total"]]
+            ok4 = st["train"] > 0 and st["test"] > 0 and st["ex_best"] > 0 and st["last_year"] > 0
+            checks = [ok4, st["maxdd"] > -0.5, st["no_best2"] >= 1.0, cost > 0, min(nb) > 0]
+            mark = lambda ok, txt: Text(txt, GREEN if ok else RED)
+            t.add_row(Text(n.upper(), f"bold {BOT_COLORS.get(n, WHITE)}"), colored(st["per_year"], f"{st['per_year']:+.0%}"),
+                      mark(checks[0], "pass" if ok4 else "fail"), mark(checks[1], f"{st['maxdd']:.0%}"),
+                      mark(checks[2], f"{st['no_best2']:+.0%}"), mark(checks[3], f"{cost:+.0%}"),
+                      mark(checks[4], f"{min(nb):+.0%}"),
+                      Text(f"{sum(checks)}/5", GREEN if sum(checks) >= 4 else AMBER if sum(checks) == 3 else RED))
+    console.print(hud_panel(t, "TRUST TEST (bar set before testing): 4 checks, drop better than -50%, +100% without "
+                               "the best 2 months, profitable at +1% cost per trade, profitable when settings are nudged",
+                            True))
 
 
 # ---------------------------------------------------------------- 13-year check
@@ -504,6 +603,10 @@ def main() -> None:
     x.add_argument("--lab-fee", type=float, default=None, help="fixed fee per trade in %% (default: real Kraken tiers)")
     x.add_argument("--months", action="store_true", help="show month-by-month results for the top 5")
     x.set_defaults(func=cmd_lab)
+    x = sub.add_parser("trust", help="5-part robustness test of the lab bots")
+    common(x, one_bot=False)
+    x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
+    x.set_defaults(func=cmd_trust)
     x = sub.add_parser("history", help="13-year year-by-year check of the lab winners (weekly candles)")
     common(x, one_bot=False)
     x.set_defaults(func=cmd_history)

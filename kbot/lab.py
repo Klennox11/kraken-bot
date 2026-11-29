@@ -529,6 +529,9 @@ def weights_for(m: Market, spec: dict) -> np.ndarray:
         return w_leadlag(m, spec["top"], spec["univ"], spec["hold_sma"])
     if k == "riskmom":
         return w_riskmom(m, spec["top"], spec["lookback"], spec["filt"], spec["univ"], spec["target"])
+    if k == "ensemble":
+        return w_ensemble(m, tuple(spec["lookbacks"]), spec["top"], spec["univ"], spec.get("buffer", 0),
+                          spec["filt"], spec.get("vol_brake", 0), spec.get("rsi"))
     raise ValueError(k)
 
 
@@ -743,3 +746,18 @@ def strategies_v2(m: Market):
     for top, lb, filt, tv in itertools.product((2, 3, 5), (21, 30), (50, 100), (0.6, 1.0)):
         yield "risk_sized_mom", dict(top=top, lookback=lb, btc_filter=filt, target_vol=tv), \
             w_riskmom(m, top, lb, filt, "top30", tv)
+
+
+def w_ensemble(m: Market, lookbacks=(3, 7, 14, 30), top=2, univ="top30", buffer=0, filt=50, vol_brake=0.8,
+               rsi_spec=None):
+    """LOTTERY-FIXED: average the momentum picks of several lookbacks (no knife edge), spread over
+    `top` coins, RSI dip-buying when BTC is below its `filt`-day average, and a volatility brake that
+    bets smaller when the strategy's own last 20 days were wild (annualised vol above `vol_brake`)."""
+    W = np.mean([_rotate(m, score_of(m, "ret", lb), top, 1, 0, univ, buffer=buffer) for lb in lookbacks], axis=0)
+    W = np.where(_btc_up(m, filt)[:, None], W, weights_for(m, rsi_spec) if rsi_spec else 0)
+    if vol_brake:
+        base, *_ = simulate(m, W, None)
+        vol = np.array([base[max(0, i - 20):i].std() * math.sqrt(365) if i > 5 else np.nan for i in range(len(base))])
+        with np.errstate(all="ignore"):
+            W = W * np.nan_to_num(np.clip(vol_brake / vol, 0, 1), nan=1.0)[:, None]
+    return W

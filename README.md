@@ -89,6 +89,26 @@ Verdict: it fits the past, it is not a reliable edge. It runs in the arena as a 
 so live results can settle it. The 4-hour search (only ~4 months of data) looked great in training
 (+406%) but made +10% in its unseen test period, so nothing from it was added.
 
+## Can LOTTERY be fixed? (`uv run main.py trust`)
+Each flaw was fixed by design (several lookbacks averaged instead of one, 2 coins instead of 1, only
+the 30 most traded coins, a volatility brake), and a pass bar was set BEFORE testing: the 4 checks,
+max drop better than -50%, +100% without the best 2 months, still profitable at +1% cost per trade,
+still profitable when every setting is nudged one step.
+
+| Bot | Per year (~17 mo) | Max drop | Without best 2 months | +1% cost per trade | Worst nudge | Score |
+|---|---|---|---|---|---|---|
+| REGIME-MAX | +274% | -47% | +48% | +49% | +116% | 4/5 |
+| CRAZY | +256% | -46% | +46% | +28% | +99% | 4/5 |
+| SUPER-BLEND | +135% | **-25%** | +38% | +41% | **+180%** | 4/5 |
+| LOTTERY | +450% | -87% | -61% | **-90%** | **-50%** | **1/5** |
+| LOTTERY-FIXED | +113% | -28% | +32% | -67% | +53% | 3/5 |
+
+LOTTERY's yearly figure fell from +1,232% to +450% after ONE more day of data: that fragility is the
+clearest sign it was luck. Fixing its flaws removed the 500% (what's left looks like the existing
+bots), and the fixed version's volatility brake trades too often to survive costs. No bot scores
+5/5: crypto momentum profits come from a few big months. LOTTERY stays in the arena only as a
+labelled wildcard.
+
 ## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
 | Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
