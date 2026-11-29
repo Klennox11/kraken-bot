@@ -26,7 +26,7 @@ class Board:
     """A bot's whiteboard: what it's doing, for the dashboard."""
     name: str = ""
     logs: dict = field(default_factory=lambda: {b: deque(maxlen=40) for b in BOTS})
-    feed: deque = field(default_factory=lambda: deque(maxlen=60))   # all of this bot's lines, newest last
+    feed: deque = field(default_factory=lambda: deque(maxlen=600))  # all of this bot's lines, newest last
     status: dict = field(default_factory=lambda: {"MARKET": "starting", "STRATEGY": "warming up",
                                                   "RISK": "idle", "TRADER": "waiting"})
     last_checked: dict = field(default_factory=dict)
@@ -118,7 +118,7 @@ class Bot:
         self.b = b or Board(name=s.bot)
         self.b.name = s.bot
 
-    def load_trade_history(self, limit: int = 60) -> None:
+    def load_trade_history(self, limit: int = 500) -> None:
         """Rebuild the LIVE TRADES lines from the saved account, so a restart doesn't blank the panel."""
         events = []
         for p in self.acct.positions():

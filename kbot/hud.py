@@ -344,8 +344,14 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
             if len(e) > 3 and e[1].startswith(TRADE_WORDS):
                 feed.append((e[3], e[0], e[1], e[2], bot.s.bot))
     feed.sort()
+    from .keys import PAGE, SCROLL
+    lines = max(1, bottom_h - 2)
+    PAGE["trades"] = lines
+    max_off = max(0, len(feed) - lines)
+    SCROLL["trades"] = min(SCROLL["trades"], max_off)
+    off = SCROLL["trades"]
     trades = Text()
-    for _, ts, msg, style, name in feed[-(bottom_h - 2):]:
+    for _, ts, msg, style, name in feed[max(0, len(feed) - lines - off):len(feed) - off]:
         trades.append(f"{ts} ", "grey50")
         trades.append(f"{name.upper():<12}", f"bold {BOT_COLORS.get(name, WHITE)}")
         trades.append(msg + "\n", NEON.get(style, style))
@@ -380,7 +386,9 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
 
     market_h = 6
     lay["bottom"].split_row(Layout(hud_panel(spot, "TOP 3", True), ratio=2),
-                            Layout(hud_panel(trades, "LIVE TRADES · ALL BOTS"), ratio=3),
+                            Layout(hud_panel(trades, "LIVE TRADES · ALL BOTS" if not off else
+                                             f"TRADES · SCROLLED UP {off} LINES (End = live)", not off,
+                                             subtitle=f"↑↓ PgUp PgDn Home End to scroll · {len(feed)} lines"), ratio=3),
                             Layout(name="right", ratio=3))
     lay["bottom"]["right"].split_column(
         Layout(hud_panel(think, "BOT THOUGHTS · IF THE DAY ENDED NOW", subtitle=think_sub)),

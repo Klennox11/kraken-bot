@@ -6,6 +6,7 @@
     uv run main.py arena                 run ALL bots live at once, with a leaderboard
     uv run main.py run --bot day         run one bot live with its own dashboard
     uv run main.py compare               paper results of every bot so far
+    uv run main.py trades                every buy and sell (add --csv to save a spreadsheet)
     uv run main.py report --bot day      one bot's paper results
     uv run main.py reset --bot day       wipe one bot's paper account (--bot all = every bot)
 
@@ -478,6 +479,8 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> 
     view = (lambda: render_arena(bots, mk)) if arena else (lambda: render(bots[0], mk))
     # screen=True draws on a separate full screen (no flicker on Windows); 4 refreshes a second keeps
     # the ticker tape moving smoothly
+    from kbot import keys
+    key_stop = keys.start() if arena else None   # arrow keys / PgUp / PgDn scroll LIVE TRADES
     with Live(console=console, refresh_per_second=4, get_renderable=view, screen=True):
         try:
             while stop_at is None or time.time() < stop_at:
@@ -528,6 +531,9 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> 
                 time.sleep(0.25)
         except KeyboardInterrupt:
             pass
+        finally:
+            if key_stop:
+                key_stop.set()
     console.print(f"[bold {CYAN}]Stopped. Every bot's account and open trades are saved. "
                   f"'uv run main.py compare' to see who's winning.[/]")
 
@@ -559,6 +565,43 @@ def cmd_compare(a) -> None:
                   str(st["n"]), f"{st['wins'] / st['n']:.0%}" if st["n"] else "-",
                   Text(f"${acct.fees:,.2f}", AMBER), str(fee_tier(acct.volume_30d())[0]), str(len(acct.positions())))
     console.print(hud_panel(t, "LIVE PAPER RESULTS: ALL BOTS"))
+
+
+def cmd_trades(a) -> None:
+    """Every buy and sell of every bot (or one bot), oldest first. Use --csv to save a spreadsheet."""
+    import csv
+    from datetime import datetime
+
+    from kbot.paper import ROOT, PaperAccount, db_for
+    names = [a.bot] if a.bot != "all" else list(PROFILES)
+    rows = []
+    for n in names:
+        f = db_for(n)
+        if not f.exists():
+            continue
+        acct = PaperAccount(Settings().start_balance, f)
+        for p in acct.positions():
+            rows.append((p["opened"], n, "BUY", p["symbol"], p["cost"], p["entry"], None, "still holding"))
+        for t in acct.trades(100_000):
+            rows.append((t["opened"], n, "BUY", t["symbol"], t["cost"], t["entry"], None, ""))
+            rows.append((t["closed"], n, "SELL", t["symbol"], t["proceeds"], t["exit"], t["pnl"], t["reason"]))
+    rows.sort()
+    if a.csv:
+        out = ROOT / "trades.csv"
+        with open(out, "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(["time", "bot", "side", "coin", "usd", "price", "pnl_usd", "note"])
+            for ts, n, side, sym, usd, px, pnl, note in rows:
+                w.writerow([datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S"), n, side, sym, round(usd, 2),
+                            px, "" if pnl is None else round(pnl, 2), note])
+        console.print(f"[bold {GREEN}]Saved {len(rows)} rows to {out} (open it with Excel)[/]")
+        return
+    t = table("Time", "Bot", "Side", "Coin", "USD", "Price", "P&L", "Note")
+    for ts, n, side, sym, usd, px, pnl, note in rows:
+        t.add_row(datetime.fromtimestamp(ts).strftime("%b %d %H:%M"), Text(n.upper(), f"bold {BOT_COLORS.get(n, WHITE)}"),
+                  Text(side, GREEN if side == "BUY" else CYAN), sym.split("/")[0], f"${usd:,.2f}", f"{px:.6g}",
+                  colored(pnl, f"${pnl:+,.2f}") if pnl is not None else Text(""), Text(note, DIM))
+    console.print(hud_panel(t, f"ALL TRADES ({len(rows)} rows) · scroll up in this window to see older ones"))
 
 
 def cmd_report(a) -> None:
@@ -640,6 +683,10 @@ def main() -> None:
     x.add_argument("--minutes", type=float, help="stop after N minutes")
     x.set_defaults(func=cmd_arena)
     sub.add_parser("compare", help="live paper results of every bot").set_defaults(func=cmd_compare)
+    x = sub.add_parser("trades", help="every buy and sell (scrollable), or --csv for Excel")
+    x.add_argument("--bot", choices=bot_names + ["all"], default="all")
+    x.add_argument("--csv", action="store_true", help="save to trades.csv")
+    x.set_defaults(func=cmd_trades)
     x = sub.add_parser("report", help="one bot's live paper results")
     x.add_argument("--bot", choices=bot_names, default="day")
     x.set_defaults(func=cmd_report)

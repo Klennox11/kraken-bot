@@ -13,3 +13,4 @@ wheels/
 *.db
 data/
 arena_benchmark.json
+trades.csv
