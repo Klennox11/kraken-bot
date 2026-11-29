@@ -129,8 +129,11 @@ PROFILES["super-blend"] = dict(strategy="lab", interval=1440, exit="weights", ma
                                         + [PROFILES["rsi-revert"]["lab"]]))
 
 # the arena's default lineup: the top 6 by the average of last-12-months return and
-# full-23.5-months yearly return (Nov 28, 2026, real Kraken fee tiers), plus the LOTTERY wildcard
-ARENA_DEFAULT = ["regime-max", "crazy", "vs-btc", "regime", "super-blend", "volume-mom", "lottery"]
+# full-23.5-months yearly return (Nov 28, 2026, real Kraken fee tiers), the LOTTERY wildcard,
+# and the 4 steadiest bots for comparison
+ARENA_DEFAULT = ["regime-max", "crazy", "vs-btc", "regime", "super-blend", "volume-mom", "lottery",
+                 # the steady ones (smaller returns, smaller drops)
+                 "blend", "blend-5", "rsi-revert", "btc-trend"]
 
 
 @dataclass

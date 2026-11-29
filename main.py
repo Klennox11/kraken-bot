@@ -475,7 +475,8 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> 
         bot.refresh_stats()
     stop_at = time.time() + minutes * 60 if minutes else None
     view = (lambda: render_arena(bots, mk)) if arena else (lambda: render(bots[0], mk))
-    with Live(console=console, refresh_per_second=2, get_renderable=view, screen=False):
+    # screen=True draws on a separate full screen and refreshes once a second: no flicker on Windows
+    with Live(console=console, refresh_per_second=1, get_renderable=view, screen=True):
         try:
             while stop_at is None or time.time() < stop_at:
                 now = time.time()
@@ -622,7 +623,7 @@ def main() -> None:
     x = sub.add_parser("arena", help="ALL bots live at once with a leaderboard")
     common(x, one_bot=False)
     x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
-    x.add_argument("--all", action="store_true", help="every bot (default: the top 6 + lottery)")
+    x.add_argument("--all", action="store_true", help="every bot (default: top 6 + lottery + 4 steady bots)")
     x.add_argument("--minutes", type=float, help="stop after N minutes")
     x.set_defaults(func=cmd_arena)
     sub.add_parser("compare", help="live paper results of every bot").set_defaults(func=cmd_compare)

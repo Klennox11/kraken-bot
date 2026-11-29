@@ -44,7 +44,7 @@ class Board:
         entry = (time.strftime("%H:%M:%S"), msg, style)
         self.logs[bot].append(entry)
         if bot != "MARKET":
-            self.feed.append(entry)
+            self.feed.append(entry + (time.time(),))
 
 
 class Market:

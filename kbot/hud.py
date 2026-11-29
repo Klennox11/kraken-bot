@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from rich import box
 from rich.console import Console
 from rich.layout import Layout
+from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
@@ -200,128 +201,156 @@ def _holdings(bot: Bot) -> Text:
         t.append(f"+{len(pos) - 3}", "grey50")
     return t
 
+import os as _os
+import sys as _sys
+
+FANCY = _sys.platform != "win32" or "WT_SESSION" in _os.environ  # old PowerShell can't draw ▁▂▃ bars
+SPARK = "▁▂▃▄▅▆▇█" if FANCY else "_.-~=+*#"
+STYLE_TAG = {}
+for _n in ("regime-max", "crazy", "vs-btc", "regime", "volume-mom", "momentum", "momentum-2", "momentum-20", "trailing"):
+    STYLE_TAG[_n] = ("AGGRESSIVE", "#ff5f87")
+for _n in ("super-blend", "blend", "blend-5", "rsi-revert", "btc-trend"):
+    STYLE_TAG[_n] = ("STEADY", GREEN)
+for _n in ("day", "hourly", "dip", "risky"):
+    STYLE_TAG[_n] = ("DAY-TRADER", AMBER)
+for _n in ("lottery", "lottery-fixed", "trend", "rotation"):
+    STYLE_TAG[_n] = ("WILDCARD", "#ffff00")
+TRADE_WORDS = ("BUY", "SELL", "TARGET", "FILLED", "MISSED", "30-day", "skip")
+
+
+def _spark(vals: list[float], width: int = 12) -> Text:
+    if len(vals) < 2:
+        return Text("·" * width, "grey30")
+    idx = [int(i * (len(vals) - 1) / max(1, width - 1)) for i in range(width)]
+    pts = [vals[i] for i in idx]
+    lo, hi = min(pts), max(pts)
+    span = (hi - lo) or 1
+    col = GREEN if pts[-1] >= pts[0] else RED
+    return Text("".join(SPARK[int((p - lo) / span * (len(SPARK) - 1))] for p in pts), col)
+
+
+def _short_holding(bot: Bot) -> Text:
+    pos = sorted(bot.acct.positions(), key=lambda p: -p["qty"] * p["last"])
+    if not pos:
+        return Text("cash", "grey50")
+    eq = bot.acct.equity() or 1
+    top = pos[0]
+    t = Text(f"{top['symbol'].split('/')[0]} {top['qty'] * top['last'] / eq:.0%}", f"bold {WHITE}")
+    if len(pos) > 1:
+        t.append(f" +{len(pos) - 1}", "grey50")
+    return t
+
+
 def render_arena(bots: list[Bot], mk: Market) -> Layout:
     W, H = console.size.width, console.size.height
     _drain_feed_events(mk)
-    rows = []
-    for bot in bots:
-        eq = bot.acct.equity()
-        rows.append((eq, bot))
-    rows.sort(key=lambda r: -r[0])
-    leader_eq = rows[0][0] if rows else 0
-    up_any = leader_eq >= (rows[0][1].acct.start if rows else 0)
+    rows = sorted(((bot.acct.equity(), bot) for bot in bots), key=lambda r: -r[0])
+    leader = rows[0][1].s.bot if rows else None
+    up_any = bool(rows) and rows[0][0] >= rows[0][1].acct.start
+    now = time.time()
 
+    # ---- header
     title = Text.assemble(banner("ARENA"), "\n", (f"{len(bots)} BOTS // REAL KRAKEN DATA", f"bold {GREEN}"))
     status = _market_status(mk)
     total_start = sum(b.acct.start for b in bots)
     total_eq = sum(eq for eq, _ in rows)
-    status.append("\nALL BOTS ", DIM)
+    status.append("\nALL BOTS ", "grey50")
     status.append(f"${total_eq:,.2f} ", f"bold {WHITE}")
     status.append(f"({total_eq / total_start - 1:+.2%})", GREEN if total_eq >= total_start else RED)
-    status.append("   LEADER ", DIM)
     if rows:
-        status.append(rows[0][1].s.bot.upper(), f"bold {BOT_COLORS.get(rows[0][1].s.bot, WHITE)}")
-    status.append("   Ctrl+C to stop\n", DIM)
+        status.append("   LEADER ", "grey50")
+        status.append(f"♦ {rows[0][1].s.bot.upper()} ♦", "bold #ffd700" if int(now * 2) % 2 else "bold #b8860b")
+    status.append("   Ctrl+C to stop\n", "grey50")
     status.append_text(_countdown())
     status.append("\n")
     status.append_text(_regime(mk))
 
-    # leaderboard
-    lb = Table(box=box.SIMPLE_HEAD, border_style=TEAL, header_style=f"bold {CYAN}", style="on black",
-               expand=True, padding=(0, 1), show_edge=False)
-    for col in ("#", "BOT", "STRATEGY", "EQUITY", "P&L", "", "7 DAYS", "MAX DROP", "TRADES", "WIN", "FEES", "TIER",
-                "OPEN", "DAYS", "STATUS"):
-        lb.add_column(col, justify="left" if col in ("BOT", "STRATEGY", "", "STATUS") else "right",
-                      no_wrap=True, overflow="ellipsis")
-    medals = ["►1", " 2", " 3"]
-    now = time.time()
+    # ---- leaderboard (rank arrows: same logic as before)
     arrows = {}
     for rank, (_, bot) in enumerate(rows):
         prev = _RANKS.get(bot.s.bot)
         if prev is None or prev[0] != rank:
             moved = 0 if prev is None else prev[0] - rank
             _RANKS[bot.s.bot] = (rank, now if moved else (prev[1] if prev else 0))
-            if moved and now - _STARTED > 600:  # ignore the shuffle in the first 10 minutes
+            if moved and now - _STARTED > 600:
                 arrows[bot.s.bot] = "▲" if moved > 0 else "▼"
-        elif now - prev[1] < 3600 and prev[1]:  # show the arrow for an hour after a rank change
+                _RANKS[bot.s.bot + "_dir"] = (arrows[bot.s.bot], now)
+        elif prev[1] and now - prev[1] < 3600:
             arrows[bot.s.bot] = _RANKS.get(bot.s.bot + "_dir", ("", 0))[0]
-        if bot.s.bot in arrows and arrows[bot.s.bot]:
-            _RANKS[bot.s.bot + "_dir"] = (arrows[bot.s.bot], now)
+    lb = Table(box=box.SIMPLE_HEAD, border_style=TEAL, header_style=f"bold {CYAN}", style="on black",
+               expand=True, padding=(0, 1), show_edge=False)
+    for col in ("#", "BOT", "TYPE", "EQUITY", "P&L", "", "TREND", "7 DAYS", "MAX DROP", "HOLDING", "TRADES",
+                "FEES", "TIER", "STATUS"):
+        lb.add_column(col, justify="left" if col in ("BOT", "TYPE", "", "TREND", "HOLDING", "STATUS") else "right",
+                      no_wrap=True, overflow="ellipsis")
+    medals = ["►1", " 2", " 3"]
     for rank, (eq, bot) in enumerate(rows):
         st = bot.acct.stats()
         pnl = eq - bot.acct.start
         pct = pnl / bot.acct.start
-        col = BOT_COLORS.get(bot.s.bot, WHITE)
-        bar = gauge(min(1, abs(pct) * 10), 10, GREEN if pnl >= 0 else RED)  # full bar = 10%
+        tag, tag_col = STYLE_TAG.get(bot.s.bot, ("", WHITE))
         arrow = arrows.get(bot.s.bot, "")
-        lb.add_row(Text((medals[rank] if rank < 3 else f" {rank + 1}") + (arrow or " "),
-                        f"bold {'#ffd700' if rank == 0 else (GREEN if arrow == '▲' else RED if arrow == '▼' else DIM)}"),
-                   Text(bot.s.bot.upper(), f"bold {col}"), Text(bot.s.describe(), DIM),
-                   Text(f"${eq:,.2f}", f"bold {WHITE}"),
-                   Text(f"{'▲' if pnl >= 0 else '▼'}{abs(pct):.2%}", GREEN if pnl >= 0 else RED), bar,
-                   Text(f"{bot.b.stats.get('d7', 0):+.1%}", GREEN if bot.b.stats.get('d7', 0) >= 0 else RED),
-                   Text(f"{bot.b.stats.get('maxdd', 0):.1%}", RED),
-                   str(st["n"]), f"{st['wins'] / st['n']:.0%}" if st["n"] else "-",
-                   Text(f"${bot.acct.fees:,.2f}", AMBER), str(bot.b.tier or 1), str(len(bot.acct.positions())),
-                   f"{bot.b.stats.get('days', 0):.1f}",
-                   Text(bot.b.status["TRADER"] if bot.b.status["TRADER"] != "waiting" else bot.b.status["STRATEGY"],
-                        GREEN if bot.b.status["TRADER"] not in IDLE else DIM))
-
+        busy = bot.b.status["TRADER"] not in IDLE
+        lb.add_row(
+            Text((medals[rank] if rank < 3 else f" {rank + 1}") + (arrow or " "),
+                 f"bold {'#ffd700' if rank == 0 else (GREEN if arrow == '▲' else RED if arrow == '▼' else 'grey50')}"),
+            Text(bot.s.bot.upper(), f"bold {BOT_COLORS.get(bot.s.bot, WHITE)}"), Text(tag, tag_col),
+            Text(f"${eq:,.2f}", f"bold {WHITE}"),
+            Text(f"{'▲' if pnl >= 0 else '▼'}{abs(pct):.2%}", GREEN if pnl >= 0 else RED),
+            gauge(min(1, abs(pct) * 10), 8, GREEN if pnl >= 0 else RED),
+            _spark(bot.b.eq_hist + [eq]),
+            Text(f"{bot.b.stats.get('d7', 0):+.1%}", GREEN if bot.b.stats.get('d7', 0) >= 0 else RED),
+            Text(f"{bot.b.stats.get('maxdd', 0):.1%}", RED),
+            _short_holding(bot), str(st["n"]), Text(f"${bot.acct.fees:,.2f}", AMBER), str(bot.b.tier or 1),
+            Text(bot.b.status["TRADER"] if bot.b.status["TRADER"] != "waiting" else bot.b.status["STRATEGY"],
+                 GREEN if busy else "grey50"))
     bench = getattr(mk, "benchmark", None)
     q = mk.feed.quote("BTC/USD")
     if bench and q:
         b_pct = q["last"] / bench["btc"] - 1
-        days = (time.time() - bench["since"]) / 86400
-        lb.add_row(Text("--", DIM), Text("HOLD BTC", f"bold {WHITE}"), Text("benchmark: buy BTC on day 1, do nothing", DIM),
+        lb.add_row(Text("--", "grey50"), Text("HOLD BTC", f"bold {WHITE}"), Text("BENCHMARK", "grey50"),
                    Text(f"${1000 * (1 + b_pct):,.2f}", WHITE),
                    Text(f"{'▲' if b_pct >= 0 else '▼'}{abs(b_pct):.2%}", GREEN if b_pct >= 0 else RED),
-                   gauge(min(1, abs(b_pct) * 10), 10, GREEN if b_pct >= 0 else RED), "", "", "", "", "", "", "",
-                   f"{days:.1f}", Text("the bar to beat", DIM))
+                   gauge(min(1, abs(b_pct) * 10), 8, GREEN if b_pct >= 0 else RED), Text(""), "", "",
+                   Text("BTC 100%", "grey50"), "", "", "", Text("the bar to beat", "grey50"))
 
-    # each bot: equity sparkline-chart + its latest lines
-    n = len(bots)
-    cols = 2 if W < 170 else 3
-    grid_rows = (n + cols - 1) // cols
-    avail = max(8, H - 8 - 1 - (n + 5) - 8)
-    cell_h = max(6, avail // grid_rows)
-    cell_w = W // cols
+    # ---- bottom: TOP 3 spotlight | LIVE TRADES (all bots) | MARKET FEED
+    lb_h = len(rows) + 5
+    bottom_h = max(8, H - 8 - 1 - lb_h)
 
-    leader = rows[0][1].s.bot if rows else None
-
-    def cell(bot: Bot):
-        eq = bot.acct.equity()
+    spot = Text()
+    per = max(3, (bottom_h - 2) // 3)
+    for rank, (eq, bot) in enumerate(rows[:3]):
         pnl = eq - bot.acct.start
-        body = Text()
-        ch_h = 3
-        body.append_text(_holdings(bot))
-        body.append("\n")
-        body.append_text(chart(bot.b.eq_hist or [eq], max(8, cell_w - 18), ch_h))
-        body.append("\n")
-        body.append_text(_log_text(bot.b.feed, max(1, cell_h - ch_h - 4)))
-        col = BOT_COLORS.get(bot.s.bot, WHITE)
-        crown = bot.s.bot == leader and len(rows) > 1
-        head = Text.assemble(pulse(bot.b.status["TRADER"] not in IDLE), " ",
-                             ("♦ LEADER ♦ " if crown else "", "bold #ffd700"), (bot.s.bot.upper(), f"bold {col}"),
-                             (f"  ${eq:,.2f} ", WHITE), (f"{pnl / bot.acct.start:+.2%}", GREEN if pnl >= 0 else RED))
-        p = hud_panel(body, head, pnl > 0)
-        if crown:  # the leader glows gold (pulses)
-            p.border_style = "#ffd700" if int(time.time() * 2) % 2 else "#b8860b"
-        return p
+        spot.append(f"{'♦' if rank == 0 else ' '}{rank + 1} {bot.s.bot.upper():<12}", f"bold {BOT_COLORS.get(bot.s.bot, WHITE)}")
+        spot.append(f" ${eq:,.2f} ", WHITE)
+        spot.append(f"{pnl / bot.acct.start:+.2%}\n", GREEN if pnl >= 0 else RED)
+        spot.append_text(chart(bot.b.eq_hist + [eq], max(10, W // 4 - 16), max(1, per - 1)))
+        if rank < 2:
+            spot.append("\n")
+
+    feed = []
+    for bot in bots:
+        for e in list(bot.b.feed):
+            if len(e) > 3 and e[1].startswith(TRADE_WORDS):
+                feed.append((e[3], e[0], e[1], e[2], bot.s.bot))
+    feed.sort()
+    trades = Text()
+    for _, ts, msg, style, name in feed[-(bottom_h - 2):]:
+        trades.append(f"{ts} ", "grey50")
+        trades.append(f"{name.upper():<12}", f"bold {BOT_COLORS.get(name, WHITE)}")
+        trades.append(msg + "\n", NEON.get(style, style))
+    if not trades.plain:
+        trades.append("waiting for the first trades... (history loads in ~3 minutes)", "grey50")
 
     lay = Layout()
     lay.split_column(Layout(name="top", size=8), Layout(_tape(mk, bots, W), size=1),
-                     Layout(hud_panel(lb, "LEADERBOARD", up_any, "who's winning"), size=n + 5),
-                     Layout(name="grid"), Layout(name="market", size=6))
+                     Layout(hud_panel(lb, "LEADERBOARD", up_any, "who's winning · HOLD BTC is the bar to beat"),
+                            size=lb_h),
+                     Layout(name="bottom"))
     lay["top"].split_row(Layout(hud_panel(title, "BOT TOURNAMENT", subtitle="fake money · real fees"), size=36),
                          Layout(hud_panel(status, "MARKET")))
-    grid_rows_l = []
-    for r in range(grid_rows):
-        row = Layout(name=f"r{r}")
-        cells = [Layout(cell(bot)) for bot in bots[r * cols:(r + 1) * cols]]
-        while len(cells) < cols:
-            cells.append(Layout(Text(" ", style="on black")))
-        row.split_row(*cells)
-        grid_rows_l.append(row)
-    lay["grid"].split_column(*grid_rows_l)
-    lay["market"].update(hud_panel(_log_text(mk.b.logs["MARKET"], 4), "MARKET FEED"))
+    lay["bottom"].split_row(Layout(hud_panel(spot, "TOP 3", True), ratio=2),
+                            Layout(hud_panel(trades, "LIVE TRADES · ALL BOTS"), ratio=3),
+                            Layout(hud_panel(_log_text(mk.b.logs["MARKET"], bottom_h - 2), "MARKET FEED"), ratio=2))
     return lay
