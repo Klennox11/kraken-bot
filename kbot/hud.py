@@ -458,7 +458,7 @@ def _card(bot: Bot, rank: int, eq: float, leader: bool, width: int, height: int)
                  padding=(0, 1))
 
 
-def render_arena(bots: list[Bot], mk: Market) -> Layout:
+def render_arena_cards(bots: list[Bot], mk: Market) -> Layout:
     W, H = console.size.width, console.size.height
     _drain_feed_events(mk)
     rows = sorted(((bot.acct.equity(), bot) for bot in bots), key=lambda r: -r[0])
@@ -541,4 +541,135 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
                      subtitle_align="right", border_style=TEAL, box=box.ROUNDED, style="on black"), ratio=3),
         Layout(Panel(mkt, title=Text("MARKET", f"bold {CYAN}"), title_align="left", border_style=TEAL,
                      box=box.ROUNDED, style="on black"), ratio=2))
+    return lay
+
+
+
+# ---------------------------------------------------------------- arena: PRO trading desk (default)
+LINE_SPARK = "▁▂▃▄▅▆▇█" if FANCY else "_.-~^"
+
+
+def _pro_spark(vals: list[float], width: int = 10) -> Text:
+    if len(vals) < 2:
+        return Text("─" * width, "grey35")
+    idx = [int(i * (len(vals) - 1) / max(1, width - 1)) for i in range(width)]
+    pts = [vals[i] for i in idx]
+    lo, hi = min(pts), max(pts)
+    if hi - lo < max(abs(hi), 1) * 0.002:  # less than 0.2% of movement: flat
+        return Text("─" * width, "grey35")
+    return Text("".join(LINE_SPARK[int((p - lo) / (hi - lo) * (len(LINE_SPARK) - 1))] for p in pts),
+                "green" if pts[-1] >= pts[0] else "red")
+
+
+def _pct(v: float, digits: int = 2) -> Text:
+    return Text(f"{v:+.{digits}%}", "green" if v > 0 else ("red" if v < 0 else "grey50"))
+
+
+def render_arena(bots: list[Bot], mk: Market) -> Layout:
+    W, H = console.size.width, console.size.height
+    _drain_feed_events(mk)
+    rows = sorted(((bot.acct.equity(), bot) for bot in bots), key=lambda r: -r[0])
+
+    # ---- header (3 lines, no panel art)
+    total_start = sum(b.acct.start for b in bots)
+    total_eq = sum(eq for eq, _ in rows)
+    nxt = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    left = int((nxt - datetime.now(timezone.utc)).total_seconds())
+    head = Text()
+    head.append("KRAKEN ARENA", "bold white")
+    head.append("   paper trading · real Kraken prices & fees\n", "grey50")
+    head.append("all bots ", "grey50")
+    head.append(f"${total_eq:,.2f} ", "bold white")
+    head.append_text(_pct(total_eq / total_start - 1))
+    bench = getattr(mk, "benchmark", None)
+    q = mk.feed.quote("BTC/USD")
+    if bench and q:
+        head.append("    hold BTC ", "grey50")
+        head.append_text(_pct(q["last"] / bench["btc"] - 1))
+    head.append("    next trade ", "grey50")
+    head.append(f"{left // 3600:02d}:{left // 60 % 60:02d}:{left % 60:02d}", f"bold {AMBER}")
+    head.append(f" (7 pm Toronto)    {datetime.now(TORONTO).strftime('%a %b %d %H:%M')}    ", "grey50")
+    head.append("● live" if mk.feed.connected else "● reconnecting", "green" if mk.feed.connected else AMBER)
+    head.append(f" · {len(mk.tradable)} coins\n", "grey50")
+    c = mk.feed.closed_candles("BTC/USD", 1440)
+    if q and len(c) >= 100:
+        head.append(f"BTC ${q['last']:,.0f}   ", "white")
+        for n in (20, 50, 100):
+            avg = sum(x[4] for x in c[-n:]) / n
+            d = q["last"] / avg - 1
+            head.append(f"vs {n}d avg ", "grey50")
+            head.append(f"{d:+.1%} ", "green" if d > 0 else "red")
+            head.append(f"({'momentum' if d > 0 else 'dip-buy'})   ", "grey50")
+
+    # ---- the desk: one row per bot
+    t = Table(box=box.SIMPLE_HEAD, header_style="bold grey70", border_style="grey30", style="on black",
+              expand=True, padding=(0, 1), show_edge=False)
+    for col, just in (("#", "right"), ("BOT", "left"), ("TYPE", "left"), ("VALUE", "right"), ("P&L", "right"),
+                      ("7D", "right"), ("MAX DD", "right"), ("TREND", "left"), ("MODE", "left"), ("HOLDS", "left"),
+                      ("CASH", "right"), ("TONIGHT", "left"), ("FEES", "right"), ("LAST TRADE", "left")):
+        widths = {"TONIGHT": 36, "HOLDS": 22, "LAST TRADE": 26}
+        t.add_column(col, justify=just, no_wrap=True, overflow="ellipsis", max_width=widths.get(col))
+    for i, (eq, bot) in enumerate(rows):
+        b, acct = bot.b, bot.acct
+        pos = sorted(acct.positions(), key=lambda p: -p["qty"] * p["last"])
+        holds = " ".join(p["symbol"].split("/")[0] for p in pos[:3]) + (f" +{len(pos) - 3}" if len(pos) > 3 else "")
+        mode = (b.thoughts[0].split(" ")[0] if b.thoughts else "…").lower()
+        act = (b.thoughts[1] if len(b.thoughts) > 1 else "").replace("→ if the day ended now: ", "").replace("→ ", "")
+        act = act.split(" (best")[0]
+        last = next((e for e in reversed(b.feed) if e[1].startswith(("BUY", "SELL"))), None)
+        t.add_row(Text(str(i + 1), "bold #ffd700" if i == 0 else "grey50"),
+                  Text(bot.s.bot.upper(), "bold #ffd700" if i == 0 else "bold white"),
+                  Text(STYLE_TAG.get(bot.s.bot, ("", ""))[0].lower(), "grey50"),
+                  Text(f"${eq:,.2f}", "white"), _pct(eq / acct.start - 1), _pct(b.stats.get("d7", 0), 1),
+                  Text(f"{b.stats.get('maxdd', 0):.1%}", "grey50"), _pro_spark(b.eq_hist + [eq]),
+                  Text(mode, "green" if mode in ("momentum", "trading", "hold") else "white"),
+                  Text(holds or "—", "white" if pos else "grey50"), Text(f"{acct.cash / eq:.0%}", "grey50"),
+                  Text(act or "…", "white" if ("SELL" in act or "BUY" in act) else "grey50"),
+                  Text(f"${acct.fees:,.2f}", "grey50"),
+                  Text(f"{last[0][:5]} {last[1].split(' @')[0]}" if last else "—", "grey50"))
+    if bench and q:
+        b_pct = q["last"] / bench["btc"] - 1
+        t.add_row(Text("—", "grey50"), Text("HOLD BTC", "grey70"), Text("benchmark", "grey50"),
+                  Text(f"${1000 * (1 + b_pct):,.2f}", "grey70"), _pct(b_pct), "", "", "", Text("hold", "grey50"),
+                  Text("BTC", "grey50"), Text("0%", "grey50"), Text("the bar to beat", "grey50"), "", "")
+
+    # ---- recent trades + market log
+    feed = []
+    for bot in bots:
+        for e in list(bot.b.feed):
+            if len(e) > 3 and e[1].startswith(("BUY", "SELL", "30-day", "MISSED")):
+                feed.append((e[3], e[0], e[1], bot.s.bot))
+    feed.sort()
+    table_h = len(rows) + 4
+    bottom_h = max(6, H - 4 - table_h - 1)
+    from .keys import PAGE, SCROLL
+    lines = bottom_h - 2
+    PAGE["trades"] = lines
+    SCROLL["trades"] = min(SCROLL["trades"], max(0, len(feed) - lines))
+    off = SCROLL["trades"]
+    tr = Text()
+    for _, ts, msg, name in reversed(feed[max(0, len(feed) - lines - off):len(feed) - off]):  # newest first
+        tr.append(f"{ts[:5]}  ", "grey50")
+        tr.append(f"{name.upper():<12}", "white")
+        tr.append(msg.split(" (fee")[0] + "\n", "green" if msg.startswith("BUY") else ("cyan" if msg.startswith("SELL") else "grey50"))
+    if not tr.plain:
+        tr.append("no trades yet", "grey50")
+    market = Text()
+    for ts, msg, style in list(mk.b.logs["MARKET"])[-lines:]:
+        market.append(f"{ts[:5]}  ", "grey50")
+        market.append(msg + "\n", "grey70")
+
+    def frame(body, title):
+        return Panel(body, title=Text(title, "bold grey70"), title_align="left", border_style="grey30",
+                     box=box.SQUARE, style="on black", padding=(0, 1))
+
+    lay = Layout()
+    lay.split_column(Layout(Panel(head, border_style="grey30", box=box.SQUARE, style="on black", padding=(0, 1)), size=5),
+                     Layout(Panel(t, border_style="grey30", box=box.SQUARE, style="on black", padding=(0, 0)),
+                            size=table_h + 1),
+                     Layout(name="bottom"))
+    lay["bottom"].split_row(
+        Layout(frame(tr, "RECENT TRADES  (newest first · ↑↓ PgUp PgDn to scroll · End = live)" if not off
+                     else f"RECENT TRADES  (scrolled {off} · End = live)"), ratio=3),
+        Layout(frame(market, "MARKET"), ratio=2))
     return lay
