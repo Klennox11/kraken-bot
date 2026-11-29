@@ -359,7 +359,30 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
                      Layout(name="bottom"))
     lay["top"].split_row(Layout(hud_panel(title, "BOT TOURNAMENT", subtitle="fake money · real fees"), size=36),
                          Layout(hud_panel(status, "MARKET")))
+    # ---- BOT THOUGHTS: what each bot would do if the day ended right now
+    think = Text()
+    order = [b for _, b in rows]
+    upd = max((b.b.thoughts_at for b in order), default=0)
+    for bot in order:
+        if not bot.b.thoughts:
+            continue
+        think.append(f"{bot.s.bot.upper():<12} ", f"bold {BOT_COLORS.get(bot.s.bot, WHITE)}")
+        mode_line = bot.b.thoughts[0]
+        mode = mode_line.split(" ")[0]
+        think.append(mode_line[:len(mode)], f"bold {GREEN if mode in ('MOMENTUM', 'TRADING', 'HOLD') else AMBER}")
+        think.append(mode_line[len(mode):] + "\n", "grey70")
+        act = bot.b.thoughts[1]
+        think.append(f"   {act}\n", WHITE if ("SELL" in act or "BUY" in act) else "grey50")
+    if not think.plain:
+        think.append("thinking... (first thoughts appear a minute after the history loads,\n"
+                     "then every 5 minutes)", "grey50")
+    think_sub = f"updated {time.strftime('%H:%M', time.localtime(upd))} · every 5 min" if upd else "every 5 min"
+
+    market_h = 6
     lay["bottom"].split_row(Layout(hud_panel(spot, "TOP 3", True), ratio=2),
                             Layout(hud_panel(trades, "LIVE TRADES · ALL BOTS"), ratio=3),
-                            Layout(hud_panel(_log_text(mk.b.logs["MARKET"], bottom_h - 2), "MARKET FEED"), ratio=2))
+                            Layout(name="right", ratio=3))
+    lay["bottom"]["right"].split_column(
+        Layout(hud_panel(think, "BOT THOUGHTS · IF THE DAY ENDED NOW", subtitle=think_sub)),
+        Layout(hud_panel(_log_text(mk.b.logs["MARKET"], market_h - 2), "MARKET FEED"), size=market_h))
     return lay

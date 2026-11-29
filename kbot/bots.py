@@ -36,6 +36,8 @@ class Board:
     tier: int = 0
     eq_hist: list = field(default_factory=list)
     stats: dict = field(default_factory=dict)       # long-run stats, refreshed every minute
+    thoughts: list = field(default_factory=list)    # "if the day ended now" explanation (2 lines)
+    thoughts_at: float = 0.0
     started: float = field(default_factory=time.time)
 
     def log(self, bot: str, msg: str, style: str = "white") -> None:
@@ -398,3 +400,103 @@ class Bot:
     def step(self, mk: Market) -> None:
         approved = self.risk(mk, self.strategy(mk))
         self.trade(mk, approved)
+
+
+# ---------------------------------------------------------------- bot thoughts (between decisions)
+def explain_all(bots: list["Bot"], mk: Market) -> None:
+    """For every lab bot: 'if the day ended right now, what would I do, and why?'
+    Uses the same lab code as the real decision, on the closed daily candles + today's live price.
+    Writes 2 lines per bot into bot.b.thoughts. Nothing is traded here."""
+    import numpy as np
+
+    from .lab import market_from, ret, sma, universe, weights_for
+    coins = [c for c in mk.tradable if c in mk.warmed.get(1440, set())]
+    held_all = {p["symbol"] for bot in bots for p in bot.acct.positions()}
+    if "BTC/USD" not in coins:
+        return
+    series = {}
+    for c in set(coins) | held_all:
+        cs = mk.feed.closed_candles(c, 1440)
+        q = mk.feed.quote(c)
+        if len(cs) >= 30 and q:  # add today's candle-so-far at the live price ("if the day ended now")
+            last = q["last"]
+            cs = cs + [(cs[-1][0] + 86400, last, last, last, last, 0.0)]
+            series[c] = cs
+    if "BTC/USD" not in series:
+        return
+    m = market_from(series, {c: mk.spread_bps(c) for c in series})
+    C = m.C
+    btc = m.idx("BTC/USD")
+    px_btc = C[-1, btc]
+
+    def btc_vs(n):
+        avg = sma(C, n)[-1, btc]
+        return px_btc / avg - 1, avg
+
+    def short(sym):
+        return sym.split("/")[0]
+
+    for bot in bots:
+        s = bot.s
+        if s.strategy != "lab":
+            continue
+        spec = s.lab
+        k = spec["kind"]
+        try:
+            row = weights_for(m, spec)[-1]
+        except Exception as e:  # never let an explanation crash the arena
+            bot.b.thoughts = [f"(can't explain right now: {type(e).__name__})", ""]
+            continue
+        target = {m.coins[j] for j in range(len(m.coins)) if row[j] > 1e-6}
+        held = {p["symbol"] for p in bot.acct.positions()}
+        sell, buy, keep = sorted(held - target), sorted(target - held), held & target
+
+        # line 1: the mode and why
+        if k in ("regime", "ensemble", "score_rotation") and spec.get("filt"):
+            d, avg = btc_vs(spec["filt"])
+            if k == "score_rotation":
+                mode = "TRADING" if d > 0 else "CASH"
+                why = f"BTC {d:+.1%} vs {spec['filt']}d avg (${avg:,.0f})"
+            else:
+                mode = "MOMENTUM" if d > 0 else "DIP-BUY"
+                why = f"BTC {d:+.1%} vs {spec['filt']}d avg (${avg:,.0f})"
+        elif k == "sma":
+            d, avg = btc_vs(spec["n"])
+            mode, why = ("HOLD BTC/ETH" if d > 0 else "CASH"), f"BTC {d:+.1%} vs {spec['n']}d avg (${avg:,.0f})"
+        elif k == "rsi":
+            mode, why = "DIP-BUY", f"buys RSI<{spec['buy_below']}, sells RSI>{spec['sell_above']}"
+        elif k == "blend":
+            mode, why = "MIX", f"{len(spec['parts'])} strategies in one"
+        else:
+            mode, why = k.upper(), ""
+
+        # line 2: what it would do now
+        if sell or buy:
+            parts = []
+            if sell:
+                parts.append("SELL " + ", ".join(short(x) for x in sell[:4]) + (f" +{len(sell) - 4}" if len(sell) > 4 else ""))
+            if buy:
+                parts.append("BUY " + ", ".join(short(x) for x in buy[:4]) + (f" +{len(buy) - 4}" if len(buy) > 4 else ""))
+            if keep:
+                parts.append(f"keep {len(keep)}")
+            act = "→ if the day ended now: " + " · ".join(parts)
+        elif held:
+            act = f"→ if the day ended now: keep all {len(held)} (no change)"
+        else:
+            mom = spec.get("mom", spec) if k in ("regime", "score_rotation", "rotation") else None
+            if mom and mom.get("lookback") and mom.get("univ"):
+                r = np.where(universe(m, mom["univ"])[-1], ret(C, mom["lookback"])[-1], np.nan)
+                if np.isfinite(r).any():
+                    j = int(np.nanargmax(r))
+                    if r[j] > 0:
+                        act = (f"→ stays in cash · strongest coin: {short(m.coins[j])} {r[j]:+.0%} in "
+                               f"{mom['lookback']}d (would buy once BTC recovers)")
+                    else:
+                        act = (f"→ stays in cash · no coin is rising (best: {short(m.coins[j])} {r[j]:+.0%} "
+                               f"in {mom['lookback']}d)")
+                else:
+                    act = "→ stays in cash · no coin is rising"
+            else:
+                act = "→ stays in cash"
+        bot.b.thoughts = [f"{mode:<12} {why}", act]
+        bot.b.thoughts_at = time.time()
