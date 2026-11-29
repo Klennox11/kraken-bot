@@ -437,6 +437,8 @@ def cmd_history(a) -> None:
                         filt=max(2, round(spec["filt"] / 7)) if spec["filt"] else 0, reb=1)
         elif spec["kind"] == "regime":
             spec.update(mom=weekly(spec["mom"]), rsi=weekly(spec["rsi"]), filt=max(2, round(spec["filt"] / 7)))
+        elif spec["kind"] == "ind":   # indicators are computed on the weekly bars themselves
+            spec.update(lookback=max(2, round(spec["lookback"] / 7)), filt=max(2, round(spec["filt"] / 7)))
         elif spec["kind"] == "sma":
             spec["n"] = max(2, round(spec["n"] / 7))
         elif spec["kind"] == "rsi":
@@ -446,7 +448,7 @@ def cmd_history(a) -> None:
         return spec
 
     lineup = {"HOLD BTC": None, "btc-trend": dict(kind="sma", univ="BTC+ETH", n=50)}
-    lineup.update({n: for_bot(n).lab for n in ARENA_DEFAULT if for_bot(n).strategy == "lab"})
+    lineup.update({n: for_bot(n).lab for n in (a.bots or ARENA_DEFAULT) if for_bot(n).strategy == "lab"})
     years = list(range(2014, 2027))
     t = table("Bot", *(str(y) for y in years), "Years +", "Worst")
     for name, spec in lineup.items():
@@ -758,6 +760,7 @@ def main() -> None:
     x.set_defaults(func=cmd_robust)
     x = sub.add_parser("history", help="13-year year-by-year check of the lab winners (weekly candles)")
     common(x, one_bot=False)
+    x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
     x.set_defaults(func=cmd_history)
     x = sub.add_parser("backtest", help="backtest one bot in detail")
     common(x)
