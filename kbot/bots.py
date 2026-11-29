@@ -134,6 +134,8 @@ class Bot:
     # ---------- STRATEGY
     def strategy(self, mk: Market) -> list[tuple[str, dict]]:
         s, b = self.s, self.b
+        if s.strategy == "lab":
+            return self.lab_step(mk)
         b.status["STRATEGY"] = "analyzing"
         sigs, checked, closed = [], 0, set()
         held = {p["symbol"] for p in self.acct.positions()}
@@ -166,6 +168,41 @@ class Bot:
                 b.log("STRATEGY", f"{s.tf()} candle closed: checked {checked} coins, nothing yet", "grey50")
         b.status["STRATEGY"] = "waiting for candle"
         return sigs
+
+    def lab_step(self, mk: Market) -> list[tuple[str, dict]]:
+        """Strategy-lab bots: once per daily close, run the EXACT tested lab code on the live daily
+        candles, get target weights, sell what's no longer wanted, and return the buys."""
+        from .lab import market_from, weights_for
+        s, b, acct = self.s, self.b, self.acct
+        btc = mk.feed.closed_candles("BTC/USD", 1440)
+        if not btc or b.last_checked.get("__day") == btc[-1][0]:
+            b.status["STRATEGY"] = "waiting for daily candle"
+            return []
+        coins = [c for c in mk.tradable if c in mk.warmed.get(1440, set())]
+        if "BTC/USD" not in coins or len(coins) < 0.8 * len(mk.tradable):
+            b.status["STRATEGY"] = f"loading daily history {len(coins)}/{len(mk.tradable)}"
+            return []
+        b.last_checked["__day"] = btc[-1][0]
+        b.status["STRATEGY"] = "analyzing"
+        held = {p["symbol"] for p in acct.positions()}
+        series = {c: mk.feed.closed_candles(c, 1440) for c in set(coins) | held}
+        series = {c: v for c, v in series.items() if len(v) >= 30}
+        m = market_from(series, {c: mk.spread_bps(c) for c in series})
+        row = weights_for(m, s.lab)[-1]
+        target = {m.coins[j]: float(row[j]) for j in range(len(m.coins)) if row[j] > 1e-6}
+        b.counts["checks"] += len(series)
+        for sym in sorted(held - set(target)):
+            self.sell_now(mk, sym, "strategy exit")
+        if target:
+            b.log("STRATEGY", "TARGET: " + ", ".join(f"{k.split('/')[0]} {v:.0%}" for k, v in
+                                                   sorted(target.items(), key=lambda kv: -kv[1])[:6]), "cyan")
+        else:
+            b.log("STRATEGY", "TARGET: all cash (no coin qualifies / BTC below its average)", "grey50")
+        buys = [(sym, dict(weight=w, atr=0.0, stop_dist=None, target_dist=None, score=w, why="lab target"))
+                for sym, w in target.items() if sym not in held]
+        b.counts["signals"] += len(buys)
+        b.status["STRATEGY"] = "waiting for daily candle"
+        return buys
 
     def rotate(self, mk: Market, sigs: list, held: set) -> None:
         """Rotation bot: keep the top N by momentum; sell what drops out of the top 2N."""
@@ -207,7 +244,7 @@ class Bot:
                 depth_usd = sum(p * q for p, q in asks)
                 if not asks:
                     why = "no order book yet"
-                elif equity * s.position_pct > depth_usd * s.max_book_take:
+                elif equity * sig.get("weight", s.position_pct) > depth_usd * s.max_book_take:
                     why = f"book too thin (${depth_usd:,.0f} on offer)"
                 elif mk.spread_bps(sym) > s.max_spread_bps:
                     why = f"spread widened to {mk.spread_bps(sym):.0f} bps"
@@ -216,7 +253,7 @@ class Bot:
                 b.log("RISK", f"VETO {sym}: {why}", "red")
             else:
                 ok.append((sym, sig))
-                b.log("RISK", f"OK {sym}: size {s.position_pct:.0%} of account", "green")
+                b.log("RISK", f"OK {sym}: size {sig.get('weight', s.position_pct):.0%} of account", "green")
         b.status["RISK"] = "idle"
         return ok
 
@@ -228,10 +265,10 @@ class Bot:
         for sym, sig in approved:
             bids, asks = mk.feed.book(sym)
             reserved = sum(o["usd"] * (1 + fee_rate) for o in b.pending.values())
-            usd = min(acct.equity() * s.position_pct, (acct.cash - reserved) / (1 + fee_rate))
-            if usd < 10:
-                b.log("TRADER", "not enough cash", "red")
-                break
+            usd = min(acct.equity() * sig.get("weight", s.position_pct), (acct.cash - reserved) / (1 + fee_rate))
+            if usd < 2:  # Kraken's minimum order is about $0.50; below $2 isn't worth the fee
+                b.log("TRADER", f"skip {sym}: not enough cash", "red")
+                continue
             if maker:
                 if not bids:
                     continue

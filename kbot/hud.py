@@ -13,9 +13,10 @@ from .fx import AMBER, CYAN, DIM, GREEN, RED, TEAL, WHITE, banner, blink, chart,
 console = Console(style="white on black", highlight=False)
 NEON = {"green": GREEN, "bold green": f"bold {GREEN}", "cyan": CYAN, "red": RED, "bold red": f"bold {RED}",
         "grey50": DIM, "white": WHITE}
-IDLE = ("idle", "waiting", "starting", "waiting for candle", "warming up")
+IDLE = ("idle", "waiting", "starting", "waiting for candle", "warming up", "waiting for daily candle")
 BOT_COLORS = {"day": CYAN, "hourly": "#5fafff", "dip": "#af87ff", "risky": RED, "trend": GREEN,
-              "rotation": AMBER, "btc-trend": "#ffd75f"}
+              "rotation": AMBER, "btc-trend": "#ffd75f", "momentum": "#ff5fd7", "momentum-2": "#ff87af",
+              "momentum-20": "#d787ff", "rsi-revert": "#5fffd7", "blend": "#87ff5f", "blend-5": "#afff00"}
 
 
 def px(v: float) -> str:

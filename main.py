@@ -9,7 +9,10 @@
     uv run main.py report --bot day      one bot's paper results
     uv run main.py reset --bot day       wipe one bot's paper account (--bot all = every bot)
 
-Bots: day, hourly, dip, risky, trend, rotation, btc-trend
+Bots: day, hourly, dip, risky, trend, rotation, btc-trend,
+      and the strategy-lab winners: momentum, momentum-2, momentum-20, rsi-revert, blend, blend-5
+    uv run main.py lab --months          test ~1,100 strategy variants with honesty checks
+    uv run main.py history               13-year weekly check of the lab winners, year by year
 """
 import argparse
 import statistics
@@ -20,7 +23,7 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from kbot.config import FEE_TIERS, PROFILES, Settings, fee_tier, for_bot
+from kbot.config import ARENA_DEFAULT, FEE_TIERS, PROFILES, Settings, fee_tier, for_bot
 from kbot.fx import AMBER, CYAN, DIM, GREEN, RED, TEAL, WHITE, hud_panel
 from kbot.hud import BOT_COLORS, console
 
@@ -100,17 +103,45 @@ def load_data(a, intervals: set[int], only: set[str] | None = None) -> tuple[dic
 
 
 # ---------------------------------------------------------------- tournament
+def lab_result(daily_data: dict, s: Settings):
+    """Run a strategy-lab bot through the lab engine (same code the live bot uses)."""
+    import numpy as np
+
+    from kbot.backtest import PResult
+    from kbot.lab import market_from, simulate, weights_for
+    series = {k: v[0] for k, v in daily_data.items() if len(v[0]) >= 400}
+    m = market_from(series, {k: daily_data[k][1] for k in series})
+    W = weights_for(m, s.lab)
+    fee = None if s.auto_tier else s.taker_fee_pct
+    daily, _, entries, _ = simulate(m, W, fee, capital=s.start_balance)
+    start = 200
+    r = PResult(s.bot, s.start_balance)
+    eq = s.start_balance * np.cumprod(1 + daily[start:])
+    r.equity = list(zip(m.dates[start:], eq))
+    r.fees, r.tier, r.n_trades = simulate.last_fees_usd, simulate.last_tier, entries
+    holds = []
+    for j in range(len(m.coins)):  # each coin: first price in the window -> last price
+        col = m.C[start:, j]
+        ok = np.isfinite(col)
+        if ok.sum() > 1:
+            holds.append(col[ok][-1] / col[ok][0] - 1)
+    r.bh_pct = float(np.mean(holds)) * 100 if holds else 0.0
+    r.days = (m.dates[-1] - m.dates[start]) / 86400
+    return r
+
+
 def cmd_tournament(a) -> None:
     from kbot.backtest import portfolio
     names = a.bots or list(PROFILES)
     bots = {n: settings(a, n) for n in names}
-    data, coins = load_data(a, {s.interval for s in bots.values()},
+    data, coins = load_data(a, {s.interval for s in bots.values()} | {1440},
                             {c for s in bots.values() for c in s.only_coins})
     results = []
     with console.status("") as status:
         for n, s in bots.items():
             status.update(f"[bold cyan]Simulating {n.upper()} bot on {len(data[s.interval])} coins...[/]")
-            results.append(portfolio(data[s.interval], s, s.start_balance))
+            results.append(lab_result(data[1440], s) if s.strategy == "lab"
+                           else portfolio(data[s.interval], s, s.start_balance))
     results.sort(key=lambda r: -r.per_month)
 
     t = table("#", "Bot", "Strategy", "History", "Trades", "Win", "Fees", "Tier", "Max drop",
@@ -118,9 +149,10 @@ def cmd_tournament(a) -> None:
     for i, r in enumerate(results, 1):
         s = bots[r.bot]
         wins = sum(x["pnl"] > 0 for x in r.trades)
+        n_tr = getattr(r, "n_trades", len(r.trades))
         t.add_row(Text("►1" if i == 1 else str(i), f"bold {GREEN}" if i == 1 else DIM),
                   Text(r.bot.upper(), f"bold {BOT_COLORS.get(r.bot, WHITE)}"), Text(s.describe(), DIM),
-                  f"{r.days:.0f} days", str(len(r.trades)), f"{wins / len(r.trades):.0%}" if r.trades else "-",
+                  f"{r.days:.0f} days", str(n_tr), f"{wins / len(r.trades):.0%}" if r.trades else "-",
                   Text(f"${r.fees:,.0f}", AMBER), str(r.tier), Text(f"{r.max_dd:.0f}%", RED),
                   colored(r.ret_pct, f"{r.ret_pct:+.1f}%  ${r.final:,.0f}"),
                   colored(r.per_month, f"{r.per_month:+.1f}%"), colored(r.bh_pct, f"{r.bh_pct:+.1f}%"))
@@ -142,6 +174,131 @@ def cmd_tournament(a) -> None:
         msg = "No bot made money after fees. The least-bad was " + best.bot.upper() + "."
         col = AMBER
     console.print(hud_panel(Text(msg, f"bold {col}"), "VERDICT", True))
+
+
+# ---------------------------------------------------------------- strategy lab
+def cmd_lab(a) -> None:
+    from datetime import datetime, timezone
+
+    from kbot.kraken import KrakenREST
+    from kbot.lab import load_market, run_lab
+    rest = KrakenREST()
+    base = settings(a)
+    with console.status("[bold cyan]Getting coins + spreads from Kraken...[/]"):
+        mk = [x for x in rest.markets(base) if x["tradable"]]
+    spreads = {x["symbol"]: x["spread_bps"] for x in mk}
+    with console.status("") as status:
+        for k, x in enumerate(mk, 1):
+            status.update(f"[bold cyan]Daily history {x['base']} ({k}/{len(mk)}), cached 30 min[/]")
+            try:
+                rest.candles(x["symbol"], 1440, max_age_s=CACHE_S)
+            except Exception as e:
+                console.print(f"[red]skip {x['symbol']}: {e}[/]")
+    fee = base.taker_fee_pct if not base.auto_tier else a.lab_fee  # None = real Kraken tiers
+    with console.status("[bold cyan]Testing hundreds of strategies...[/]"):
+        m = load_market(spreads)
+        results, start, split = run_lab(m, fee)
+    day = lambda i: datetime.fromtimestamp(int(m.dates[i]), timezone.utc).strftime("%b %Y")
+    fee_txt = "real Kraken Pro taker tiers" if fee is None else f"fee {fee:.2f}%"
+    console.print(Text(f"{len(results)} strategy variants on {len(m.coins)} coins | {fee_txt} + spread | "
+                       f"TRAIN {day(start)} - {day(split - 1)} | TEST {day(split)} - {day(len(m.dates) - 1)}",
+                       f"bold {GREEN}"))
+    bench = {r.name: r for r in results if r.family == "benchmark"}
+    survivors = [r for r in results if r.family != "benchmark" and r.stats["train"] > 0 and r.stats["test"] > 0
+                 and r.stats["ex_best"] > 0 and r.stats["last_year"] > 0]
+    survivors.sort(key=lambda r: -min(r.stats["train_cagr"], r.stats["test_cagr"]))
+
+    def row_for(t, r, i):
+        st = r.stats
+        t.add_row(str(i), Text(r.family, f"bold {WHITE}"),
+                  Text(", ".join(f"{k}={v}" for k, v in r.params.items()), DIM),
+                  colored(st["train"], f"{st['train']:+.0%}"), colored(st["test"], f"{st['test']:+.0%}"),
+                  colored(st["total"], f"{st['total']:+.0%}"), colored(st["cagr"], f"{st['cagr']:+.0%}"),
+                  colored(st["avg_month"], f"{st['avg_month']:+.1%}"),
+                  Text(f"{st['pos_months']:.0%}", GREEN if st["pos_months"] >= 0.6 else WHITE),
+                  colored(st["worst_month"], f"{st['worst_month']:+.0%}"), Text(f"{st['maxdd']:.0%}", RED),
+                  f"{st['sharpe']:.2f}", str(r.entries),
+                  colored(st["ex_best"], f"{st['ex_best']:+.0%} ({st['best_coin']})"))
+
+    cols = ("#", "Family", "Settings", "Train", "Test", "Total", "Per yr", "Avg month", "Months +", "Worst mo",
+            "Max drop", "Sharpe", "Buys", "Without luckiest coin")
+    t = table(*cols)
+    for i, r in enumerate(survivors[: a.top], 1):
+        row_for(t, r, i)
+    for name in ("HOLD BTC", "HOLD BTC+ETH", "HOLD top10"):
+        row_for(t, bench[name], "-")
+    console.print(hud_panel(t, f"SURVIVORS: {len(survivors)} of {len(results) - 3} made money in train AND unseen test AND "
+                               f"the last 12 months AND without their luckiest coin", True))
+
+    fams = {}
+    for r in results:
+        if r.family != "benchmark":
+            fams.setdefault(r.family, []).append(r)
+    f = table("Family", "Variants", "Survived", "Best test", "Median test")
+    for fam, rs in sorted(fams.items(), key=lambda kv: -max(x.stats["test"] for x in kv[1])):
+        tests = sorted(x.stats["test"] for x in rs)
+        surv = sum(x.stats["train"] > 0 and x.stats["test"] > 0 and x.stats["ex_best"] > 0
+                   and x.stats["last_year"] > 0 for x in rs)
+        f.add_row(fam, str(len(rs)), Text(str(surv), GREEN if surv else RED),
+                  colored(tests[-1], f"{tests[-1]:+.0%}"), colored(tests[len(tests) // 2], f"{tests[len(tests) // 2]:+.0%}"))
+    console.print(hud_panel(f, "BY FAMILY"))
+
+    if survivors and a.months:
+        mt = table("Month", *(f"#{i}" for i in range(1, min(5, len(survivors)) + 1)), "HOLD BTC")
+        picks = survivors[:5] + [bench["HOLD BTC"]]
+        for k, (mon, _) in enumerate(picks[0].stats["monthly"]):
+            mt.add_row(mon, *(colored(p.stats["monthly"][k][1], f"{p.stats['monthly'][k][1]:+.1%}")
+                              if k < len(p.stats["monthly"]) else Text("-") for p in picks))
+        console.print(hud_panel(mt, "MONTH BY MONTH: TOP 5 SURVIVORS"))
+
+
+# ---------------------------------------------------------------- 13-year check
+def cmd_history(a) -> None:
+    import numpy as np
+
+    from kbot.kraken import KrakenREST
+    from kbot.lab import load_market, simulate, slots, universe, weights_for, yearly
+    rest = KrakenREST()
+    with console.status("[bold cyan]Getting coins + spreads from Kraken...[/]"):
+        mk = [x for x in rest.markets(settings(a)) if x["tradable"]]
+    with console.status("") as status:
+        for k, x in enumerate(mk, 1):
+            status.update(f"[bold cyan]Weekly history {x['base']} ({k}/{len(mk)}), cached 3 days[/]")
+            try:
+                rest.candles(x["symbol"], 10080, max_age_s=3 * 86400)
+            except Exception:
+                pass
+    w = load_market({x["symbol"]: x["spread_bps"] for x in mk}, min_days=20, interval=10080)
+
+    def weekly(spec):  # translate daily settings to weekly bars (7 days = 1 week)
+        spec = dict(spec)
+        if spec["kind"] == "rotation":
+            spec.update(lookback=max(2, round(spec["lookback"] / 7)), filt=max(2, round(spec["filt"] / 7)), reb=1)
+        elif spec["kind"] == "sma":
+            spec["n"] = max(2, round(spec["n"] / 7))
+        elif spec["kind"] == "rsi":
+            spec.update(buy_below=30, sell_above=70)
+        elif spec["kind"] == "blend":
+            spec["parts"] = [weekly(p) for p in spec["parts"]]
+        return spec
+
+    lineup = {"HOLD BTC": None, "btc-trend": dict(kind="sma", univ="BTC+ETH", n=50)}
+    lineup.update({n: for_bot(n).lab for n in ARENA_DEFAULT if for_bot(n).strategy == "lab"})
+    years = list(range(2014, 2027))
+    t = table("Bot", *(str(y) for y in years), "Years +", "Worst")
+    for name, spec in lineup.items():
+        W = slots(np.ones_like(w.C), universe(w, "BTC")) if spec is None else weights_for(w, weekly(spec))
+        daily, *_ = simulate(w, W, None)
+        yr = yearly(w.dates, daily)
+        vals = [yr.get(y) for y in years]
+        pos = sum(v > 0 for v in vals if v is not None)
+        n = sum(v is not None for v in vals)
+        t.add_row(Text(name.upper(), f"bold {BOT_COLORS.get(name, WHITE)}"),
+                  *(colored(v, f"{v:+.0%}") if v is not None else Text("-") for v in vals),
+                  Text(f"{pos}/{n}", GREEN if pos >= 0.7 * n else WHITE), colored(min(vals), f"{min(vals):+.0%}"))
+    console.print(hud_panel(t, "13 YEARS, YEAR BY YEAR (weekly candles, real Kraken fee tiers)", True))
+    console.print(Text("Weekly versions of each bot's rules (e.g. 50 days -> 7 weeks). Early years had only a few "
+                       "coins on Kraken; coins that died are missing (survivorship bias).", DIM))
 
 
 # ---------------------------------------------------------------- one bot, in detail
@@ -250,14 +407,14 @@ def cmd_run(a) -> None:
 
 
 def cmd_arena(a) -> None:
-    names = a.bots or list(PROFILES)
+    names = a.bots or (list(PROFILES) if a.all else ARENA_DEFAULT)
     _live([settings(a, n) for n in names], arena=True, minutes=a.minutes)
 
 
 # ---------------------------------------------------------------- results
 def cmd_compare(a) -> None:
     from kbot.paper import PaperAccount, db_for
-    t = table("#", "Bot", "Strategy", "Value", "P&L", "Trades", "Win", "Fees", "Tier", "Open")
+    t = table("#", "Bot", "Value", "P&L", "Trades", "Win", "Fees", "Tier", "Open")
     rows = []
     for n in PROFILES:
         acct = PaperAccount(Settings().start_balance, db_for(n))
@@ -268,7 +425,7 @@ def cmd_compare(a) -> None:
         st = acct.stats()
         pnl = value - acct.start
         t.add_row("►1" if i == 1 else str(i), Text(n.upper(), f"bold {BOT_COLORS.get(n, WHITE)}"),
-                  Text(for_bot(n).describe(), DIM), f"${value:,.2f}", colored(pnl, f"${pnl:+,.2f} ({pnl / acct.start:+.1%})"),
+                  f"${value:,.2f}", colored(pnl, f"${pnl:+,.2f} ({pnl / acct.start:+.1%})"),
                   str(st["n"]), f"{st['wins'] / st['n']:.0%}" if st["n"] else "-",
                   Text(f"${acct.fees:,.2f}", AMBER), str(fee_tier(acct.volume_30d())[0]), str(len(acct.positions())))
     console.print(hud_panel(t, "LIVE PAPER RESULTS: ALL BOTS"))
@@ -320,6 +477,15 @@ def main() -> None:
     x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
     x.add_argument("--limit", type=int, help="only the N biggest coins")
     x.set_defaults(func=cmd_tournament)
+    x = sub.add_parser("lab", help="test hundreds of daily strategies (train/test split)")
+    common(x, one_bot=False)
+    x.add_argument("--top", type=int, default=25, help="how many survivors to show")
+    x.add_argument("--lab-fee", type=float, default=None, help="fixed fee per trade in %% (default: real Kraken tiers)")
+    x.add_argument("--months", action="store_true", help="show month-by-month results for the top 5")
+    x.set_defaults(func=cmd_lab)
+    x = sub.add_parser("history", help="13-year year-by-year check of the lab winners (weekly candles)")
+    common(x, one_bot=False)
+    x.set_defaults(func=cmd_history)
     x = sub.add_parser("backtest", help="backtest one bot in detail")
     common(x)
     x.add_argument("--limit", type=int, help="only the N biggest coins")
@@ -333,6 +499,7 @@ def main() -> None:
     x = sub.add_parser("arena", help="ALL bots live at once with a leaderboard")
     common(x, one_bot=False)
     x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
+    x.add_argument("--all", action="store_true", help="all 13 bots (default: the 7 lab winners)")
     x.add_argument("--minutes", type=float, help="stop after N minutes")
     x.set_defaults(func=cmd_arena)
     sub.add_parser("compare", help="live paper results of every bot").set_defaults(func=cmd_compare)

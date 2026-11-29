@@ -1,15 +1,58 @@
 # KRAKEN-BOT
 
-**7 crypto trading bots competing on live Kraken data.** Real order books, real Kraken Pro fees
-(with automatic fee tiers), 130+ coins, fake money. No account or API key needed.
+**Crypto trading bots on live Kraken data, plus a strategy lab that tested ~1,100 strategies
+honestly.** Real order books, real Kraken Pro fee tiers, 130+ coins, fake money. No account or
+API key needed.
 
 ```powershell
-uv run main.py tournament      # backtest all 7 bots on real Kraken history and rank them
-uv run main.py arena           # run all 7 live at once, with a leaderboard (Ctrl+C to stop)
+uv run main.py arena           # the 7 lab winners, live, with a leaderboard (Ctrl+C to stop)
+uv run main.py tournament      # backtest bots on real Kraken history and rank them
+uv run main.py history         # 13-year, year-by-year check (weekly candles)
+uv run main.py lab --months    # re-run the whole strategy search
 uv run main.py compare         # live paper results so far
 ```
 
-## The bots
+## The strategy lab (Nov 29, 2026)
+~1,100 variants of 17 strategy families (trend, momentum, rotation, RSI, dips, breakouts,
+volatility breakout, seasonality, made-up ones...) on ~100 coins, with **real Kraken Pro taker
+fee tiers** (0.80% at tier 1, dropping with 30-day volume) + each coin's real spread.
+
+A strategy **survives** only if it made money in all four:
+1. the training period (Jun 2025 - May 2026), where settings were chosen
+2. the unseen test period (May - Nov 2026)
+3. the last 12 months
+4. with its single luckiest coin removed (so it isn't one lucky pump)
+
+101 survived, but 87 of those are variations of one idea (momentum + a BTC safety switch).
+The picks, last ~17 months (daily, real fees):
+
+| Bot | Rule | Result | Max drop | Months up | Worst month |
+|---|---|---|---|---|---|
+| `momentum` | hold the coin (of the 30 most traded) with the best risk-adjusted 30-day run, only while BTC > 100-day average | +412% | -43% | 31% | -27% |
+| `momentum-2` | best 2 coins by 21-day run, same BTC switch | +222% | -40% | 38% | -38% |
+| `momentum-20` | best coin of the 20 most traded | +159% | -49% | 38% | -42% |
+| `rsi-revert` | buy any top-20 coin when RSI < 25, sell when RSI > 70 | +11% | -11% | 56% | -7% |
+| `btc-trend` | BTC + ETH while above their 50-day average | +24% | -32% | 31% | -12% |
+| `blend` | 1/3 each: btc-trend + momentum-2 + rsi-revert | +70% | **-18%** | 44% | -16% |
+| `blend-5` | 1/5 each of the five above | +164% | -26% | 50% | -23% |
+
+## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
+| Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| HOLD BTC | -58% | +35% | +164% | +1240% | -74% | +85% | +414% | +18% | -61% | +154% | +120% | -7% | -31% | 8/13 |
+| BTC-TREND | -22% | +37% | +397% | +2699% | -48% | +8% | +480% | +72% | -56% | +73% | +61% | +36% | +19% | 10/13 |
+| MOMENTUM | -32% | +74% | +1235% | +1208% | -67% | +31% | +141% | -26% | -28% | -14% | +27% | -47% | -11% | 6/13 |
+| MOMENTUM-2 | -25% | +37% | +475% | +2525% | -72% | -3% | +141% | +1724% | -23% | +29% | +44% | +35% | +28% | 9/13 |
+| RSI-REVERT | +0% | +257% | +11% | +66% | +10% | +40% | +22% | +7% | -6% | +28% | +2% | -0% | -5% | 9/13 |
+| BLEND | -16% | +115% | +240% | +1172% | -43% | +17% | +183% | +323% | -29% | +50% | +42% | +33% | +19% | 10/13 |
+| BLEND-5 | -23% | +109% | +525% | +1460% | -53% | +26% | +204% | +155% | -26% | +28% | +87% | +23% | +9% | 10/13 |
+
+**Honest conclusions:** nothing makes money every month or every year. The momentum bots made
+the most recently but have lost 47-72% in bad years. RSI-REVERT is the steadiest but small. The
+blends are the best balance. Caveats: picking winners from 1,100 tries flatters them; coins that
+died are missing from the data (survivorship bias); live fills will differ a little.
+
+## All bots
 | Bot | Candles | Idea |
 |---|---|---|
 | `day` | 5 min | breakout above the last hour's high on 1.5x volume, out within 2 hours |
@@ -19,6 +62,7 @@ uv run main.py compare         # live paper results so far
 | `trend` | daily | Turtle trend following: buy a 20-day high, sell on a 10-day low |
 | `rotation` | daily | cross-sectional momentum: hold the 5 coins with the best 7-day return |
 | `btc-trend` | daily | BTC + ETH only, held while above their 50-day average, else cash |
+| `momentum`, `momentum-2`, `momentum-20`, `rsi-revert`, `blend`, `blend-5` | daily | strategy-lab winners (above); live bots run the exact lab code |
 
 Not included, on purpose: market making (needs near-zero maker fees), funding-rate arbitrage and
 other futures strategies (not available in Canada), exchange arbitrage (won by professional firms

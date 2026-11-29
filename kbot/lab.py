@@ -1,0 +1,517 @@
+"""STRATEGY LAB: test hundreds of daily strategies on real Kraken history, honestly.
+
+Every strategy is a function that, at each daily close, decides how much of the account
+to hold in each coin (a "weight", 0 to 1). The lab then:
+  * applies those weights from that close to the next close,
+  * charges Kraken's taker fee + half the spread on every change in weight,
+  * splits history into TRAIN (first 60%) and TEST (last 40%, never used to pick settings),
+  * reports monthly results: what % of months made money, worst month, biggest drop.
+
+A strategy only "survives" if it makes money in BOTH train and test. With hundreds of variants,
+some will look great by luck in one period; requiring both cuts most of the luck out.
+"""
+import itertools
+import warnings
+import json
+import math
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+
+CACHE = Path(__file__).resolve().parent.parent / "data"
+warnings.filterwarnings("ignore", category=RuntimeWarning)
+
+
+# ---------------------------------------------------------------- data
+@dataclass
+class Market:
+    dates: np.ndarray          # epoch seconds, one per day
+    coins: list[str]
+    O: np.ndarray              # [day, coin], NaN where the coin didn't trade yet
+    H: np.ndarray
+    L: np.ndarray
+    C: np.ndarray
+    V: np.ndarray              # volume in USD
+    spread_bps: np.ndarray     # [coin]
+
+    def idx(self, sym: str) -> int:
+        return self.coins.index(sym)
+
+
+def load_market(spreads: dict[str, float], min_days: int = 400, interval: int = 1440) -> Market:
+    """Candles from the cache (daily by default, 10080 = weekly), aligned by date.
+    Coins with fewer than min_days candles are dropped."""
+    series = {}
+    for f in CACHE.glob(f"{interval}_*.json"):
+        sym = f.stem.split("_", 1)[1].replace("-", "/")
+        rows = json.loads(f.read_text())[:-1]  # drop today's unfinished candle
+        if len(rows) >= min_days and sym in spreads:
+            series[sym] = rows
+    return market_from(series, spreads)
+
+
+def market_from(series: dict[str, list], spreads: dict[str, float]) -> Market:
+    """Build a Market from {symbol: closed candles}. Used by the lab AND the live bots."""
+    dates = sorted({r[0] for rows in series.values() for r in rows})
+    di = {d: i for i, d in enumerate(dates)}
+    coins = sorted(series, key=lambda s: (s not in ("BTC/USD", "ETH/USD"), s))
+    shape = (len(dates), len(coins))
+    O, H, L, C, V = (np.full(shape, np.nan) for _ in range(5))
+    for j, sym in enumerate(coins):
+        for t, o, h, l, c, v in series[sym]:
+            i = di[t]
+            O[i, j], H[i, j], L[i, j], C[i, j], V[i, j] = o, h, l, c, v * c
+    return Market(np.array(dates), coins, O, H, L, C, V, np.array([spreads[c] for c in coins]))
+
+
+# ---------------------------------------------------------------- indicators (column-wise, NaN-safe)
+def sma(x, n):
+    out = np.full_like(x, np.nan)
+    if len(x) < n:
+        return out
+    cs = np.nancumsum(np.nan_to_num(x), axis=0)
+    out[n - 1:] = (cs[n - 1:] - np.vstack([np.zeros((1,) + x.shape[1:]), cs[:-n]])) / n
+    valid = np.isfinite(x).astype(float).cumsum(axis=0)
+    cnt = valid.copy()
+    cnt[n:] = valid[n:] - valid[:-n]
+    out[cnt < n] = np.nan
+    return out
+
+
+def rolling(x, n, fn):
+    out = np.full_like(x, np.nan)
+    for i in range(n - 1, len(x)):
+        w = x[i - n + 1:i + 1]
+        with np.errstate(all="ignore"):
+            out[i] = fn(w, axis=0)
+    return out
+
+
+def ret(x, n):
+    out = np.full_like(x, np.nan)
+    out[n:] = x[n:] / x[:-n] - 1
+    return out
+
+
+def rsi(c, n):
+    d = np.diff(c, axis=0, prepend=np.nan)
+    up, dn = np.clip(d, 0, None), np.clip(-d, 0, None)
+    au, ad = np.full_like(c, np.nan), np.full_like(c, np.nan)
+    for j in range(c.shape[1]):
+        a, b, k = np.nan, np.nan, 0
+        for i in range(len(c)):
+            if not np.isfinite(d[i, j]):
+                continue
+            k += 1
+            if k <= n:
+                a = (0 if k == 1 else a) + up[i, j] / n
+                b = (0 if k == 1 else b) + dn[i, j] / n
+                if k == n:
+                    au[i, j], ad[i, j] = a, b
+            else:
+                a = (a * (n - 1) + up[i, j]) / n
+                b = (b * (n - 1) + dn[i, j]) / n
+                au[i, j], ad[i, j] = a, b
+    with np.errstate(all="ignore"):
+        return 100 - 100 / (1 + au / ad)
+
+
+# ---------------------------------------------------------------- simulation
+@dataclass
+class Result:
+    name: str
+    family: str
+    params: dict
+    equity: np.ndarray = field(repr=False)
+    turnover: float = 0.0
+    entries: int = 0
+    exposure: float = 0.0
+    stats: dict = field(default_factory=dict)
+
+
+def simulate(m: Market, W: np.ndarray, fee_pct: float | None = None, capital: float = 1_000.0,
+             maker: bool = False) -> tuple:
+    """W[t, j] = weight held from close t to close t+1.
+    Fees: if fee_pct is None, the REAL Kraken Pro tier is used each day, from the account's own
+    dollar volume over the previous 30 days (Tier 1 0.80% taker, Tier 2 0.60%, Tier 3 0.38% ...;
+    maker=True uses the maker column). Plus half the coin's spread + 0.02% slippage on every trade.
+    Returns (daily returns, turnover, entries, exposure)."""
+    from .config import fee_tier
+    W = np.nan_to_num(W)
+    W[~np.isfinite(m.C)] = 0
+    tot = W.sum(axis=1, keepdims=True)
+    W = np.where(tot > 1, W / np.maximum(tot, 1e-12), W)
+    R = np.zeros_like(m.C)
+    with np.errstate(all="ignore"):
+        R[1:] = np.nan_to_num(m.C[1:] / m.C[:-1] - 1)
+    gross = np.zeros(len(m.dates))
+    gross[1:] = (W[:-1] * R[1:]).sum(axis=1)
+    drift = np.zeros_like(W)
+    drift[1:] = W[:-1] * (1 + R[1:])
+    drift[1:] = drift[1:] / (1 + gross[1:, None])
+    dw = np.abs(W - drift)
+    spread_cost = (dw * (m.spread_bps / 2 / 1e4 + 2 / 1e4)).sum(axis=1)
+    traded = dw.sum(axis=1)
+    daily = np.zeros(len(m.dates))
+    equity, fees_usd, tier, vol30 = capital, 0.0, 1, []
+    for t in range(len(m.dates)):
+        equity *= 1 + gross[t]
+        if fee_pct is None:
+            day = m.dates[t]
+            while vol30 and vol30[0][0] < day - 30 * 86400:
+                vol30.pop(0)
+            tier, mk_fee, tk_fee = fee_tier(sum(v for _, v in vol30))
+            rate = (mk_fee if maker else tk_fee) / 100
+        else:
+            rate = fee_pct / 100
+        usd = traded[t] * equity
+        cost = traded[t] * rate + spread_cost[t]
+        fees_usd += traded[t] * rate * equity
+        if usd > 0:
+            vol30.append((m.dates[t], usd))
+        daily[t] = (1 + gross[t]) * (1 - cost) - 1
+        equity *= 1 - cost
+    entries = int(((W > 0) & (drift <= 1e-9)).sum())
+    # luck test: the same strategy, but its single most profitable coin earns nothing
+    contrib = np.zeros_like(W)
+    contrib[1:] = W[:-1] * R[1:]
+    best = int(np.argmax(contrib.sum(axis=0)))
+    ex_best = daily.copy()
+    ex_best[1:] -= contrib[1:, best]
+    simulate.last_ex_best = ex_best
+    simulate.last_best_coin = m.coins[best]
+    simulate.last_fees_usd = fees_usd
+    simulate.last_tier = tier
+    return daily, float(dw.sum()), entries, float((W.sum(axis=1) > 0).mean())
+
+
+def monthly(dates, daily) -> list[tuple[str, float]]:
+    out, cur, acc = [], None, 1.0
+    for t, r in zip(dates, daily):
+        k = datetime.fromtimestamp(int(t), timezone.utc).strftime("%Y-%m")
+        if cur and k != cur:
+            out.append((cur, acc - 1))
+            acc = 1.0
+        cur = k
+        acc *= 1 + r
+    if cur:
+        out.append((cur, acc - 1))
+    return out
+
+
+def evaluate(m: Market, daily: np.ndarray, start: int, split: int) -> dict:
+    def seg(a, b):
+        d = daily[a:b]
+        eq = np.cumprod(1 + d)
+        peak = np.maximum.accumulate(np.concatenate([[1.0], eq]))[1:]
+        dd = (eq / peak - 1).min() if len(eq) else 0
+        days = max(1, b - a)
+        total = eq[-1] - 1 if len(eq) else 0
+        cagr = (1 + total) ** (365 / days) - 1 if total > -1 else -1
+        sd = d.std()
+        sharpe = d.mean() / sd * math.sqrt(365) if sd > 0 else 0
+        return total, cagr, dd, sharpe
+    tr = seg(start, split)
+    te = seg(split, len(daily))
+    full = seg(start, len(daily))
+    mon = monthly(m.dates[start:], daily[start:])
+    mon = mon[1:-1] if len(mon) > 3 else mon  # drop partial first/last month
+    vals = [v for _, v in mon]
+    last_year = float(np.prod(1 + daily[-365:]) - 1)
+    return dict(last_year=last_year, train=tr[0], test=te[0], total=full[0], cagr=full[1], maxdd=full[2], sharpe=full[3],
+                test_cagr=te[1], train_cagr=tr[1], months=len(vals),
+                pos_months=sum(v > 0 for v in vals) / max(1, len(vals)),
+                worst_month=min(vals) if vals else 0, best_month=max(vals) if vals else 0,
+                avg_month=float(np.mean(vals)) if vals else 0, monthly=mon)
+
+
+# ---------------------------------------------------------------- strategy families
+_UNIV = {}
+
+
+def universe(m: Market, name: str) -> np.ndarray:
+    """Boolean [day, coin] mask. topN is rebuilt EVERY DAY from the previous 60 days of USD volume,
+    so it only uses information you would actually have had on that day (no peeking ahead)."""
+    key = (id(m), len(m.dates), name)
+    if key in _UNIV:
+        return _UNIV[key]
+    mask = np.zeros(m.C.shape, bool)
+    if name == "BTC":
+        mask[:, m.idx("BTC/USD")] = True
+    elif name == "ETH":
+        mask[:, m.idx("ETH/USD")] = True
+    elif name == "BTC+ETH":
+        mask[:, [m.idx("BTC/USD"), m.idx("ETH/USD")]] = True
+    else:
+        n = int(name[3:])
+        v = np.nan_to_num(m.V)
+        cs = np.cumsum(v, axis=0)
+        trail = np.zeros_like(v)
+        w = 60 if len(m.dates) < 2 or (m.dates[1] - m.dates[0]) < 2 * 86400 else 9  # ~60 days of bars
+        trail[w:] = cs[w - 1:-1] - cs[:-w]          # volume of the previous ~60 days
+        for t in range(w, len(v)):
+            ok = np.isfinite(m.C[t])
+            row = np.where(ok, trail[t], -1)
+            top = np.argsort(-row)[:n]
+            mask[t, top[row[top] > 0]] = True
+    _UNIV[key] = mask
+    return mask
+
+
+def slots(W, mask):
+    """Equal slot per coin in the universe (unused slots stay in cash)."""
+    n = np.maximum(mask.sum(axis=1, keepdims=True), 1)
+    return W * mask / n
+
+
+def stateful(enter, exit_):
+    """Hold from an `enter` day until an `exit_` day (per coin)."""
+    W = np.zeros_like(enter, dtype=float)
+    hold = np.zeros(enter.shape[1], bool)
+    for i in range(len(enter)):
+        hold = np.where(hold, ~exit_[i], enter[i])
+        W[i] = hold
+    return W
+
+
+def w_rotation(m: Market, top=1, lookback=30, reb=1, filt=50, univ="top30", score="ret", buffer=0):
+    """Momentum rotation: every `reb` days hold the `top` coins (of `univ`) with the best `lookback`-day
+    return (or return / volatility if score="riskadj"), only while BTC is above its `filt`-day average.
+    buffer=K: keep a held coin as long as it stays in the top `top+K` (less switching = fewer fees)."""
+    C = m.C
+    btc = m.idx("BTC/USD")
+    mask = universe(m, univ)
+    r = ret(C, lookback)
+    if score == "riskadj":
+        vol = rolling(np.diff(np.log(C), axis=0, prepend=np.nan), lookback, np.nanstd)
+        with np.errstate(all="ignore"):
+            r = np.where(r > 0, r / vol, r)
+    r = np.where(mask, r, np.nan)
+    W = np.zeros_like(C)
+    cur = np.zeros(C.shape[1])
+    days = (m.dates // 86400).astype(int)
+    for i in range(len(C)):
+        if days[i] % reb == 0:
+            row = r[i]
+            ok = np.isfinite(row) & (row > 0)
+            order = [b for b in np.argsort(-np.where(ok, row, -np.inf)) if ok[b]]
+            keep = set(order[:top + buffer])
+            held = [j for j in np.nonzero(cur)[0] if j in keep]
+            new = held + [b for b in order if b not in held][:max(0, top - len(held))]
+            cur = np.zeros(C.shape[1])
+            cur[new[:top]] = 1 / top
+        W[i] = cur
+    if filt:
+        W = W * (C[:, btc] > sma(C, filt)[:, btc])[:, None]
+    return W
+
+
+def w_rsi(m: Market, univ="top10", rsi_len=14, buy_below=20, sell_above=70, trend=0):
+    """RSI mean reversion: buy a coin when its RSI drops below `buy_below`, sell above `sell_above`."""
+    C = m.C
+    rv = rsi(C, rsi_len)
+    ok = (C > sma(C, trend)) if trend else np.ones_like(C, bool)
+    return slots(stateful((rv < buy_below) & ok, rv > sell_above), universe(m, univ))
+
+
+def w_sma(m: Market, univ="BTC+ETH", n=50):
+    """Hold each coin of `univ` (equal slots) while it is above its n-day average."""
+    return slots((m.C > sma(m.C, n)).astype(float), universe(m, univ))
+
+
+def strategies(m: Market):
+    """Yields (family, params, weight matrix). Hundreds of variants."""
+    C, H, L, O = m.C, m.H, m.L, m.O
+    univs = ["BTC", "ETH", "BTC+ETH", "top5", "top10"]
+    sma_cache = {n: sma(C, n) for n in (5, 7, 10, 14, 20, 30, 50, 75, 100, 150, 200)}
+    btc = m.idx("BTC/USD")
+    vol20 = rolling(np.diff(np.log(C), axis=0, prepend=np.nan), 20, np.nanstd) * math.sqrt(365)
+
+    # 1. price above its moving average (BTC-TREND generalised)
+    for u, n in itertools.product(univs, (10, 20, 30, 50, 75, 100, 150, 200)):
+        yield "sma_filter", dict(univ=u, n=n), slots((C > sma_cache[n]).astype(float), universe(m, u))
+
+    # 2. moving-average crossover
+    for u, (f, s) in itertools.product(univs, [(5, 20), (7, 30), (10, 50), (20, 50), (20, 100), (50, 200)]):
+        yield "ma_cross", dict(univ=u, fast=f, slow=s), slots((sma_cache[f] > sma_cache[s]).astype(float), universe(m, u))
+
+    # 3. Donchian channel breakout (Turtle)
+    for u, (n, x) in itertools.product(univs, [(10, 5), (20, 10), (30, 10), (55, 20), (20, 5)]):
+        hi = np.full_like(C, np.nan)
+        lo = np.full_like(C, np.nan)
+        hi[1:] = rolling(H, n, np.nanmax)[:-1]
+        lo[1:] = rolling(L, x, np.nanmin)[:-1]
+        yield "donchian", dict(univ=u, entry=n, exit=x), slots(stateful(C > hi, C < lo), universe(m, u))
+
+    # 4. time-series momentum: hold if the last L days are up
+    for u, lb in itertools.product(univs, (7, 14, 30, 60, 90)):
+        yield "tsmom", dict(univ=u, lookback=lb), slots((ret(C, lb) > 0).astype(float), universe(m, u))
+
+    # 5. volatility-targeted trend: SMA filter, position sized so the coin's risk is ~constant
+    for u, n, tv in itertools.product(["BTC", "BTC+ETH", "top5"], (20, 50, 100), (0.4, 0.6)):
+        with np.errstate(all="ignore"):
+            size = np.nan_to_num(np.clip(tv / vol20, 0, 1))
+        yield "voltarget", dict(univ=u, n=n, target_vol=tv), slots((C > sma_cache[n]) * size, universe(m, u))
+
+    # 6. ensemble vote: fraction of 3 trend filters that are bullish
+    for u, combo in itertools.product(univs, [(20, 50, 100), (10, 30, 100), (50, 100, 200)]):
+        vote = sum((C > sma_cache[n]).astype(float) for n in combo) / 3
+        yield "ensemble", dict(univ=u, smas=combo), slots(vote, universe(m, u))
+
+    # 7. BTC/ETH dual momentum: hold whichever is stronger over L days, cash if both negative
+    e = m.idx("ETH/USD")
+    for lb in (7, 14, 30, 60):
+        r = ret(C, lb)
+        W = np.zeros_like(C)
+        pick_btc = (r[:, btc] >= r[:, e]) & (r[:, btc] > 0)
+        pick_eth = (r[:, e] > r[:, btc]) & (r[:, e] > 0)
+        W[pick_btc, btc] = 1
+        W[pick_eth, e] = 1
+        yield "dual_mom", dict(lookback=lb), W
+
+    # 8. cross-sectional momentum (rotation), rebalanced every R days, optional BTC trend filter
+    for (top, lb, reb, filt, uni) in itertools.product((1, 3, 5), (7, 14, 30), (1, 7), (0, 50), ("top10", "top30")):
+        yield "rotation", dict(top=top, lookback=lb, rebalance=reb, btc_filter=filt, univ=uni), \
+            w_rotation(m, top, lb, reb, filt, uni)
+    # 8b. more momentum ideas: risk-adjusted score, longer lookbacks, other BTC filters, a "stay while
+    #     still near the top" buffer to cut switching fees, and 2-coin versions
+    for (top, lb, reb, filt, uni, sc, buf) in itertools.product(
+            (1, 2), (21, 30, 45, 60), (1, 3), (20, 50, 100), ("top20", "top30", "top50"), ("ret", "riskadj"), (0, 2)):
+        yield "momentum+", dict(top=top, lookback=lb, rebalance=reb, btc_filter=filt, univ=uni, score=sc,
+                                buffer=buf), w_rotation(m, top, lb, reb, filt, uni, sc, buf)
+
+    # 9. RSI mean reversion, optionally only in an uptrend (price > 200-day average)
+    r2, r14 = rsi(C, 2), rsi(C, 14)
+    for u, (rl, rv), (lo_, hi_), trend in itertools.product(
+            ["BTC", "ETH", "BTC+ETH", "top5", "top10"], [(2, r2), (14, r14)], [(10, 60), (20, 70), (30, 50)],
+            (0, 100, 200)):
+        if rl == 14 and lo_ == 10:
+            continue
+        ok = (C > sma_cache[trend]) if trend else np.ones_like(C, bool)
+        yield "rsi_revert", dict(univ=u, rsi=rl, buy_below=lo_, sell_above=hi_, trend=trend), \
+            slots(stateful((rv < lo_) & ok, rv > hi_), universe(m, u))
+
+    # 9b. RSI reversion, wider grid on liquid coins, with a BTC safety switch
+    for u, lo_, hi_, f in itertools.product(["top5", "top10", "top20"], (15, 20, 25), (60, 70, 80), (0, 50, 100)):
+        W = w_rsi(m, u, 14, lo_, hi_, 0)
+        if f:
+            W = W * (C[:, btc] > sma_cache[f][:, btc])[:, None]
+        yield "rsi_revert+", dict(univ=u, buy_below=lo_, sell_above=hi_, btc_filter=f), W
+
+    # 10. buy the dip inside an uptrend, hold a fixed number of days (made up)
+    for u, tn, drop, hold in itertools.product(["BTC", "BTC+ETH", "top5", "top10"], (50, 100),
+                                               (0.05, 0.10, 0.15), (3, 5, 10)):
+        trig = (ret(C, 3) < -drop) & (C > sma_cache[tn])
+        W = np.zeros_like(C)
+        for k in range(hold):
+            W[k:] = np.maximum(W[k:], trig[:len(C) - k])
+        yield "dip_uptrend", dict(univ=u, trend=tn, drop=drop, hold=hold), slots(W, universe(m, u))
+
+    # 11. "fear recovery" (made up): after a 30-day drop > X%, buy when price retakes its 10-day
+    #     average, sell when it loses it again
+    dd30 = C / rolling(H, 30, np.nanmax) - 1
+    for u, x in itertools.product(["BTC", "BTC+ETH", "top5", "top10"], (0.15, 0.25, 0.35)):
+        yield "fear_recovery", dict(univ=u, drop=x), \
+            slots(stateful((dd30 < -x) & (C > sma_cache[10]), C < sma_cache[10]), universe(m, u))
+
+    # 12. day-of-week & turn-of-month seasonality on BTC (made up / folklore)
+    dow = np.array([datetime.fromtimestamp(int(t), timezone.utc).weekday() for t in m.dates])
+    dom = np.array([datetime.fromtimestamp(int(t), timezone.utc).day for t in m.dates])
+    for d in range(7):
+        W = np.zeros_like(C)
+        W[dow == d, btc] = 1  # held from that day's close to the next
+        yield "weekday", dict(hold_after=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][d]), W
+    W = np.zeros_like(C)
+    W[(dom >= 27) | (dom <= 3), btc] = 1
+    yield "turn_of_month", dict(coin="BTC"), W
+
+    # 13. ETH/BTC ratio trend, only when BTC itself is in an uptrend
+    for n, f in itertools.product((20, 50), (50, 100)):
+        ratio = C[:, e] / C[:, btc]
+        rs = sma(ratio[:, None], n)[:, 0]
+        up = C[:, btc] > sma_cache[f][:, btc]
+        W = np.zeros_like(C)
+        W[up & (ratio > rs), e] = 1
+        W[up & ~(ratio > rs), btc] = 1
+        yield "ethbtc_trend", dict(ratio_sma=n, btc_sma=f), W
+
+    # 14. BTC regime filter + trend on alts (alts only when BTC is above its average)
+    for n, u in itertools.product((20, 50), ("top5", "top10", "top30")):
+        reg = (C[:, btc] > sma_cache[n][:, btc])[:, None]
+        yield "btc_regime_alts", dict(btc_sma=n, univ=u), slots(((C > sma_cache[20]) & reg).astype(float), universe(m, u))
+
+
+def volatility_breakout(m: Market, fee_pct: float):
+    """Larry Williams: buy intraday when price rises k * yesterday's range above the open, sell at the
+    close. Needs its own return math (entry is inside the day)."""
+    C, H, L, O = m.C, m.H, m.L, m.O
+    sma50 = sma(C, 50)
+    for u, k, filt in itertools.product(["BTC", "ETH", "BTC+ETH", "top5"], (0.3, 0.5, 0.7), (0, 50)):
+        mask = universe(m, u)
+        rng = np.full_like(C, np.nan)
+        rng[1:] = (H - L)[:-1]
+        entry = O + k * rng
+        hit = (H >= entry) & np.isfinite(entry) & mask
+        if filt:
+            prev_ok = np.zeros_like(C, bool)
+            prev_ok[1:] = (C > sma50)[:-1]
+            hit &= prev_ok
+        cost = 2 * (fee_pct / 100 + m.spread_bps / 2 / 1e4 + 2 / 1e4)
+        with np.errstate(all="ignore"):
+            r = np.where(hit, C / entry - 1 - cost, 0.0)
+        daily = np.nan_to_num(r).sum(axis=1) / np.maximum(mask.sum(axis=1), 1)
+        yield "vol_breakout", dict(univ=u, k=k, filter=filt), daily, int(hit.sum())
+
+
+def run_lab(m: Market, fee_pct: float | None = None, warm: int = 200, maker: bool = False):
+    start = warm
+    split = start + int((len(m.dates) - start) * 0.6)
+    results = []
+    for fam, params, W in strategies(m):
+        daily, turnover, entries, expo = simulate(m, W, fee_pct, maker=maker)
+        r = Result(f"{fam} {params}", fam, params, np.cumprod(1 + daily[start:]), turnover, entries, expo)
+        r.stats = evaluate(m, daily, start, split)
+        ex = np.cumprod(1 + simulate.last_ex_best[start:])
+        r.stats["ex_best"] = ex[-1] - 1
+        r.stats["best_coin"] = simulate.last_best_coin.split("/")[0]
+        r.stats["fees_usd"], r.stats["tier"] = simulate.last_fees_usd, simulate.last_tier
+        results.append(r)
+    for fam, params, daily, n in volatility_breakout(m, fee_pct or 0.80):
+        r = Result(f"{fam} {params}", fam, params, np.cumprod(1 + daily[start:]), 0, n, 0)
+        r.stats = evaluate(m, daily, start, split)
+        r.stats["ex_best"], r.stats["best_coin"] = r.stats["total"], "-"
+        results.append(r)
+    # benchmarks
+    for u in ("BTC", "BTC+ETH", "top10"):
+        W = slots(np.ones_like(m.C), universe(m, u))
+        daily, *_ = simulate(m, W, fee_pct, maker=maker)
+        r = Result(f"HOLD {u}", "benchmark", dict(univ=u), np.cumprod(1 + daily[start:]))
+        r.stats = evaluate(m, daily, start, split)
+        r.stats["ex_best"], r.stats["best_coin"] = r.stats["total"], "-"
+        results.append(r)
+    return results, start, split
+
+
+def yearly(dates, daily) -> dict[int, float]:
+    out = {}
+    for t, r in zip(dates, daily):
+        y = datetime.fromtimestamp(int(t), timezone.utc).year
+        out[y] = out.get(y, 1.0) * (1 + r)
+    return {y: v - 1 for y, v in out.items()}
+
+
+def weights_for(m: Market, spec: dict) -> np.ndarray:
+    """The tested strategies, by name, so live bots run exactly the same code as the lab."""
+    k = spec["kind"]
+    if k == "rotation":
+        return w_rotation(m, spec["top"], spec["lookback"], spec["reb"], spec["filt"], spec["univ"],
+                          spec.get("score", "ret"), spec.get("buffer", 0))
+    if k == "rsi":
+        return w_rsi(m, spec["univ"], 14, spec["buy_below"], spec["sell_above"], 0)
+    if k == "sma":
+        return w_sma(m, spec["univ"], spec["n"])
+    if k == "blend":
+        return sum(weights_for(m, p) for p in spec["parts"]) / len(spec["parts"])
+    raise ValueError(k)

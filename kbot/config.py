@@ -45,13 +45,46 @@ PROFILES = {
     # BTC + ETH only, held while above the 50-day average
     "btc-trend": dict(strategy="sma", interval=1440, exit="sma", sma_len=50, position_pct=0.49,
                       max_positions=2, only_coins=("BTC/USD", "ETH/USD"), stop_atr=99, cooldown_min=1440),
+
+    # ---- winners of the strategy lab (passed: train, unseen test, last 12 months, without luckiest coin)
+    # momentum: hold the coin (of the 30 most traded) with the best risk-adjusted 30-day run, re-checked
+    # every 3 days, only while BTC is above its 100-day average
+    "momentum": dict(strategy="lab", interval=1440, exit="weights", max_positions=1,
+                     lab=dict(kind="rotation", top=1, lookback=30, reb=3, filt=100, univ="top30", score="riskadj")),
+    # same idea with 2 coins, 21-day run, checked daily (less concentrated)
+    "momentum-2": dict(strategy="lab", interval=1440, exit="weights", max_positions=2,
+                       lab=dict(kind="rotation", top=2, lookback=21, reb=1, filt=100, univ="top30")),
+    # same idea on the 20 most traded coins
+    "momentum-20": dict(strategy="lab", interval=1440, exit="weights", max_positions=1,
+                        lab=dict(kind="rotation", top=1, lookback=30, reb=1, filt=100, univ="top20", score="riskadj")),
+    # RSI dip buyer: the 20 most traded coins, buy RSI < 25, sell RSI > 70 (steadiest)
+    "rsi-revert": dict(strategy="lab", interval=1440, exit="weights", max_positions=20,
+                       lab=dict(kind="rsi", univ="top20", buy_below=25, sell_above=70)),
+    # 1/3 each: BTC-TREND + MOMENTUM-2 + RSI-REVERT
+    "blend": dict(strategy="lab", interval=1440, exit="weights", max_positions=25,
+                  lab=dict(kind="blend", parts=[
+                      dict(kind="sma", univ="BTC+ETH", n=50),
+                      dict(kind="rotation", top=2, lookback=21, reb=1, filt=100, univ="top30"),
+                      dict(kind="rsi", univ="top20", buy_below=25, sell_above=70)])),
+    # 1/5 each of the five lab winners
+    "blend-5": dict(strategy="lab", interval=1440, exit="weights", max_positions=26,
+                    lab=dict(kind="blend", parts=[
+                        dict(kind="sma", univ="BTC+ETH", n=50),
+                        dict(kind="rotation", top=1, lookback=30, reb=3, filt=100, univ="top30", score="riskadj"),
+                        dict(kind="rotation", top=2, lookback=21, reb=1, filt=100, univ="top30"),
+                        dict(kind="rotation", top=1, lookback=30, reb=1, filt=100, univ="top20", score="riskadj"),
+                        dict(kind="rsi", univ="top20", buy_below=25, sell_above=70)])),
 }
+
+# the arena's default lineup: the lab winners + the original BTC-TREND
+ARENA_DEFAULT = ["btc-trend", "momentum", "momentum-2", "momentum-20", "rsi-revert", "blend", "blend-5"]
 
 
 @dataclass
 class Settings:
     bot: str = "day"
-    strategy: str = "breakout"          # breakout | dip | risky | trend | rotation | sma
+    strategy: str = "breakout"          # breakout | dip | risky | trend | rotation | sma | lab
+    lab: dict = field(default_factory=dict)  # strategy-lab spec (see kbot/lab.py weights_for)
     exit: str = "levels"                # levels (stop/target/time) | channel | sma | rotation
     only_coins: tuple = ()              # limit a bot to these coins (empty = all tradable)
     # --- account (fake money)
@@ -129,7 +162,22 @@ class Settings:
             "trend": f"daily, buy {self.breakout_lookback}-day high, sell {self.exit_lookback}-day low",
             "rotation": f"daily, hold top {self.rotation_top} by {self.momentum_lookback}-day momentum",
             "sma": f"daily, BTC+ETH above {self.sma_len}-day average",
+            "lab": self._lab_desc(self.lab),
         }[self.strategy]
+
+    @staticmethod
+    def _lab_desc(spec: dict) -> str:
+        k = spec.get("kind")
+        if k == "rotation":
+            return (f"daily, best {spec['top']} of {spec['univ']} by {spec['lookback']}d "
+                    f"{'risk-adj ' if spec.get('score') == 'riskadj' else ''}momentum, BTC>{spec['filt']}d avg")
+        if k == "rsi":
+            return f"daily, {spec['univ']}: buy RSI<{spec['buy_below']}, sell RSI>{spec['sell_above']}"
+        if k == "sma":
+            return f"daily, {spec['univ']} above {spec['n']}-day average"
+        if k == "blend":
+            return f"daily, equal blend of {len(spec['parts'])} lab strategies"
+        return "lab strategy"
 
     def round_trip_cost_pct(self, spread_bps: float) -> float:
         # Same filter in both modes (so they trade the same signals): losing trades exit with a
