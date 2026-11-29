@@ -35,6 +35,7 @@ class Market:
     C: np.ndarray
     V: np.ndarray              # volume in USD
     spread_bps: np.ndarray     # [coin]
+    cache: dict = field(default_factory=dict, repr=False)  # per-market memo (universe masks)
 
     def idx(self, sym: str) -> int:
         return self.coins.index(sym)
@@ -234,9 +235,10 @@ _UNIV = {}
 def universe(m: Market, name: str) -> np.ndarray:
     """Boolean [day, coin] mask. topN is rebuilt EVERY DAY from the previous 60 days of USD volume,
     so it only uses information you would actually have had on that day (no peeking ahead)."""
-    key = (id(m), len(m.dates), name)
-    if key in _UNIV:
-        return _UNIV[key]
+    # cached ON this market object (an id()-keyed global cache could hand a new market an old
+    # market's mask once Python reuses the id -> wrong coins or a shape ValueError)
+    if name in m.cache:
+        return m.cache[name]
     mask = np.zeros(m.C.shape, bool)
     if name == "BTC":
         mask[:, m.idx("BTC/USD")] = True
@@ -256,7 +258,7 @@ def universe(m: Market, name: str) -> np.ndarray:
             row = np.where(ok, trail[t], -1)
             top = np.argsort(-row)[:n]
             mask[t, top[row[top] > 0]] = True
-    _UNIV[key] = mask
+    m.cache[name] = mask
     return mask
 
 

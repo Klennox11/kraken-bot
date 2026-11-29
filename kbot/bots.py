@@ -445,7 +445,7 @@ def explain_all(bots: list["Bot"], mk: Market) -> None:
         try:
             row = weights_for(m, spec)[-1]
         except Exception as e:  # never let an explanation crash the arena
-            bot.b.thoughts = [f"(can't explain right now: {type(e).__name__})", ""]
+            bot.b.thoughts = [f"(can't explain right now: {type(e).__name__}: {str(e)[:60]})", ""]
             continue
         target = {m.coins[j] for j in range(len(m.coins)) if row[j] > 1e-6}
         held = {p["symbol"] for p in bot.acct.positions()}
