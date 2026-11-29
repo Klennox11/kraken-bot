@@ -467,7 +467,7 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> 
             for s in bots_settings]
     always = {c for s in bots_settings for c in s.only_coins}
     mk = Market(bots_settings[0], market_board, {s.interval for s in bots_settings})
-    last = dict(universe=0.0, strat=0.0, eq=0.0, tier=0.0, stats=0.0)
+    last = dict(universe=0.0, strat=0.0, eq=0.0, tier=0.0, stats=0.0, beat=time.time())
     from kbot.paper import ROOT
     import json as _json
     bench_f = ROOT / "arena_benchmark.json"   # BTC price when the arena first started
@@ -505,6 +505,12 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None) -> 
                     last["eq"] = now
                     for bot in bots:
                         bot.acct.snapshot(bot.acct.equity())
+                if now - last["beat"] >= 900:  # heartbeat every 15 min, so a quiet screen clearly isn't frozen
+                    last["beat"] = now
+                    left = 86400 - int(now) % 86400
+                    total = sum(bot.acct.equity() for bot in bots)
+                    market_board.log("MARKET", f"♥ alive: watching {len(mk.tradable)} coins · all bots ${total:,.2f} · "
+                                               f"next trade in {left // 3600}h{left // 60 % 60:02d}m", "cyan")
                 if now - last["stats"] >= 60:
                     last["stats"] = now
                     for bot in bots:
