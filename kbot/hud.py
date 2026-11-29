@@ -144,7 +144,10 @@ def render(bot: Bot, mk: Market) -> Layout:
 
 
 # ---------------------------------------------------------------- arena: all bots at once
-TORONTO = ZoneInfo("America/Toronto")
+try:
+    TORONTO = ZoneInfo("America/Toronto")  # needs the "tzdata" package on Windows
+except Exception:  # never let the clock crash the arena: fall back to Eastern Standard Time
+    TORONTO = timezone(timedelta(hours=-5), "ET")
 _RANKS: dict[str, tuple[int, float]] = {}   # bot -> (previous rank, time it changed)
 _STARTED = time.time()
 
