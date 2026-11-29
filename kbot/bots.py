@@ -207,10 +207,10 @@ class Bot:
         for sym in sorted(held - set(target)):
             self.sell_now(mk, sym, "strategy exit")
         if target:
-            b.log("STRATEGY", "TARGET: " + ", ".join(f"{k.split('/')[0]} {v:.0%}" for k, v in
+            b.log("STRATEGY", "PLAN: hold " + ", ".join(f"{k.split('/')[0]} {v:.0%}" for k, v in
                                                    sorted(target.items(), key=lambda kv: -kv[1])[:6]), "cyan")
         else:
-            b.log("STRATEGY", "TARGET: all cash (no coin qualifies / BTC below its average)", "grey50")
+            b.log("STRATEGY", "PLAN: hold nothing, stay in cash (no coin qualifies / BTC below its average)", "grey50")
         buys = [(sym, dict(weight=w, atr=0.0, stop_dist=None, target_dist=None, score=w, why="lab target"))
                 for sym, w in target.items() if sym not in held]
         b.counts["signals"] += len(buys)

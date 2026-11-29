@@ -215,7 +215,7 @@ for _n in ("day", "hourly", "dip", "risky"):
     STYLE_TAG[_n] = ("DAY-TRADER", AMBER)
 for _n in ("lottery", "lottery-fixed", "trend", "rotation"):
     STYLE_TAG[_n] = ("WILDCARD", "#ffff00")
-TRADE_WORDS = ("BUY", "SELL", "TARGET", "FILLED", "MISSED", "30-day", "skip")
+TRADE_WORDS = ("BUY", "SELL", "PLAN", "FILLED", "MISSED", "30-day", "skip")
 
 
 def _spark(vals: list[float], width: int = 12) -> Text:
