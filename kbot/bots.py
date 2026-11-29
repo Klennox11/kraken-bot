@@ -76,8 +76,10 @@ class Market:
             for sym in sorted(added, key=lambda x: -new[x]["vol_usd"]):
                 if sym not in self.warmed[iv]:
                     self.history_q.append((sym, iv))
-        b.log("MARKET", f"scanned {len(markets)} USD coins -> {len(new)} tradable "
-                        f"(+{len(added)} / -{len(removed)})", "cyan")
+        if time.time() - getattr(self, "_last_scan_log", 0) >= 3600:  # routine re-scans: one line per hour
+            self._last_scan_log = time.time()
+            b.log("MARKET", f"scanned {len(markets)} USD coins -> {len(new)} tradable "
+                            f"(+{len(added)} / -{len(removed)} since last check)", "cyan")
         b.status["MARKET"] = "streaming"
 
     def _history_worker(self) -> None:
@@ -93,7 +95,8 @@ class Market:
                 self.warmed[iv].add(sym)
                 done += 1
                 if not self.history_q:  # one line when finished (not one every 10 coins)
-                    self.b.log("MARKET", f"price history ready: {done} coin downloads", "grey50")
+                    if done > 5:
+                        self.b.log("MARKET", f"price history ready: {done} coin downloads", "grey50")
                     done = 0
             except Exception as e:
                 self.b.log("MARKET", f"{sym} history failed ({type(e).__name__}), retrying", "red")

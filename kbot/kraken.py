@@ -189,7 +189,7 @@ class KrakenFeed:
                            {"channel": "book", "symbol": chunk, "depth": self.depth},
                            *({"channel": "ohlc", "symbol": chunk, "interval": iv} for iv in self.intervals)):
                 await ws.send(json.dumps({"method": "unsubscribe", "params": params}))
-        if add:
+        if len(add) > 20:  # only the big initial subscribe, not the few coins that come and go
             self.events.append((f"subscribed live data for {len(add)} coins", "cyan"))
 
     def _handle(self, m: dict) -> None:
