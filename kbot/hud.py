@@ -741,7 +741,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     market = Text()
     trad = [x for x in mk.markets if x["tradable"]]
     held = {p["symbol"] for bot in bots for p in bot.acct.positions()}
-    n_mv = max(3, min(6, (lines - 6) // 2))
+    n_mv = 3
     for label, picks in (("BIGGEST GAINERS (24h)", sorted(trad, key=lambda x: -x["change_pct"])[:n_mv]),
                          ("BIGGEST LOSERS (24h)", sorted(trad, key=lambda x: x["change_pct"])[:n_mv])):
         market.append(label + "\n", "bold grey70")
@@ -755,8 +755,38 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
         market.append("\n")
     if not trad:
         market.append("loading coin list...\n\n", "grey50")
-    market.append("LOG\n", "bold grey70")
-    for ts, msg, style in list(mk.b.logs["MARKET"])[-max(2, lines - 2 * n_mv - 6):]:
+    # what the bots own right now, all bots combined: coin, how many bots, money in it, up/down since bought
+    own = {}
+    for bot in bots:
+        for p in bot.acct.positions():
+            qq = mk.feed.quote(p["symbol"])
+            price = qq["last"] if qq else (p["last"] or p["entry"])
+            o = own.setdefault(p["symbol"], dict(n=0, cost=0.0, value=0.0))
+            o["n"] += 1
+            o["cost"] += p["cost"]
+            o["value"] += p["qty"] * price
+    market.append("WHAT THE BOTS OWN  ", "bold grey70")
+    market.append("(all bots · since they bought, after fees)\n", "grey50")
+    if own:
+        market.append(f"  {'COIN':<9}{'BOTS':>5}{'INVESTED':>11}{'NOW':>11}{'P&L':>9}\n", "grey50")
+        inner = H - 6 - 1 - (table_h + 1) - 2          # rows inside this panel
+        room = max(3, inner - (2 * n_mv + 4) - 4 - 6)   # minus movers, header/total/more, log
+        ranked = sorted(own.items(), key=lambda kv: -kv[1]["value"])
+        for sym, o in ranked[:room]:
+            pl = o["value"] / o["cost"] - 1 if o["cost"] else 0.0
+            market.append(f"  {sym.split('/')[0]:<9}", "bold white")
+            market.append(f"{o['n']:>5}{'$' + format(o['cost'], ',.0f'):>11}{'$' + format(o['value'], ',.0f'):>11}", "grey70")
+            market.append(f"{pl:>+9.1%}\n", "green" if pl > 0 else "red" if pl < 0 else "grey50")
+        if len(ranked) > room:
+            market.append(f"  +{len(ranked) - room} more · see them all: uv run main.py holdings\n", "grey50")
+        tot_c = sum(o["cost"] for o in own.values()); tot_v = sum(o["value"] for o in own.values())
+        market.append(f"  {'TOTAL':<9}{'':>5}{'$' + format(tot_c, ',.0f'):>11}{'$' + format(tot_v, ',.0f'):>11}", "white")
+        tp = tot_v / tot_c - 1 if tot_c else 0.0
+        market.append(f"{tp:>+9.1%}\n", "green" if tp > 0 else "red" if tp < 0 else "grey50")
+    else:
+        market.append("  nothing yet: every bot is in cash\n", "grey50")
+    market.append("\nLOG\n", "bold grey70")
+    for ts, msg, style in list(mk.b.logs["MARKET"])[-3:]:
         market.append(f"  {ts[:5]}  ", "grey50")
         market.append(msg + "\n", "grey50")
 
@@ -781,5 +811,5 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
         Layout(frame(tr, ("RECENT TRADES  (newest at the top)" if len(groups) <= lines else
                           "RECENT TRADES  (newest at the top · PgDn = see older trades)") if not off
                      else "RECENT TRADES  (looking at older trades · press End to go back)")))
-    lay["bottom"]["right"].update(frame(market, "MARKET MOVERS"))
+    lay["bottom"]["right"].update(frame(market, "MARKET + HOLDINGS"))
     return lay
