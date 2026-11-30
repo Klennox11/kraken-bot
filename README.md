@@ -162,6 +162,18 @@ long/short ratio, perp premium (basis), taker buy/sell pressure. Tested as filte
 Caveats: only ~2 years of overlapping data (futures history starts 2022-23); it hurt BTC-TREND and
 deepened SUPERTREND's worst drop. So the arena runs `adx-momentum-f` and `blend-f` NEXT TO the originals.
 
+## Round 7: research ideas + outside data (Nov 30, 2026)
+~1,300 tests on 2 years of daily data (290 coins) AND 13 years of weekly data.
+
+* **Rejected:** Fear & Greed index (buy fear / avoid greed), Nasdaq trend, US dollar, VIX, 10-year yield,
+  stablecoin supply growth, equity-curve / circuit-breaker / volatility-target overlays (only 1% of
+  filter tests beat the original bots), skip-week momentum, low-volatility, pullbacks, breadth thrust.
+* **Added: `resid-mom` (RESIDUAL MOMENTUM)**: remove Bitcoin's part of each coin's move (60-day beta),
+  hold the 3 coins of the top 20 with the strongest, steadiest OWN 21-day run; RSI dip-buying when
+  BTC < its 100-day average. Coin-dropout: 12 mo typical +59%, bad case **+29%** (best of the strong
+  bots), worst drop -37%, profitable 19/20 runs. 13-year weekly check: up 10 of 13 years.
+  Caution: 30-day lookback or top-30 universe were clearly worse, so it's somewhat setting-sensitive.
+
 ## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
 | Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

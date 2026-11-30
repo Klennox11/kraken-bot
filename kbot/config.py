@@ -143,6 +143,9 @@ PROFILES["super-blend"] = dict(strategy="lab", interval=1440, exit="weights", ma
 # Last 12 months: ADX-MOMENTUM +129% -> +216%, BLEND +38% -> +59%; better in 20/20 coin-dropout runs.
 for _b in ("adx-momentum", "blend"):
     PROFILES[f"{_b}-f"] = dict(PROFILES[_b], lab=dict(kind="crowd", base=PROFILES[_b]["lab"], n=90, q=0.9))
+# ---- round 7: RESIDUAL-MOM, the best new strategy (most robust bad case of the strong bots)
+PROFILES["resid-mom"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=20,
+                             lab=dict(kind="resid", univ="top20", top=3, lookback=21, filt=100))
 
 # the arena's default lineup: the top 6 by the average of last-12-months return and
 # full-23.5-months yearly return (Nov 28, 2026, real Kraken fee tiers), the LOTTERY wildcard,
@@ -153,7 +156,9 @@ ARENA_DEFAULT = ["regime-max", "crazy", "vs-btc", "regime", "super-blend", "volu
                  # round 5: the two that also survived the coin-dropout test
                  "adx-momentum", "supertrend",
                  # round 6: the same two bots with the futures "crowd too excited" filter
-                 "adx-momentum-f", "blend-f"]
+                 "adx-momentum-f", "blend-f",
+                 # round 7: residual momentum (coins rising on their own, not just with Bitcoin)
+                 "resid-mom"]
 
 
 @dataclass
@@ -261,6 +266,9 @@ class Settings:
         if k == "ind":
             return (f"daily, best {spec['top']} by {spec['lookback']}d run confirmed by {spec['ind'].upper()}, "
                     f"BTC>{spec['filt']}d; else RSI dip-buying")
+        if k == "resid":
+            return (f"daily, best {spec['top']} of {spec['univ']} by their OWN {spec['lookback']}d run "
+                    f"(Bitcoin's part removed), BTC>{spec['filt']}d; else RSI dip-buying")
         if k == "crowd":
             return Settings._lab_desc(spec["base"]) + "; no new buys when BTC futures are overheated"
         if k == "ensemble":

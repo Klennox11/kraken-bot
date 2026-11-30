@@ -473,7 +473,7 @@ def explain_all(bots: list["Bot"], mk: Market) -> None:
         sell, buy, keep = sorted(held - target), sorted(target - held), held & target
 
         # line 1: the mode and why
-        if k in ("regime", "ensemble", "score_rotation", "ind") and spec.get("filt"):
+        if k in ("regime", "ensemble", "score_rotation", "ind", "resid") and spec.get("filt"):
             d, avg = btc_vs(spec["filt"])
             if k == "score_rotation":
                 mode = "TRADING" if d > 0 else "CASH"
@@ -506,7 +506,7 @@ def explain_all(bots: list["Bot"], mk: Market) -> None:
         elif held:
             act = f"→ if the day ended now: keep all {len(held)} (no change)"
         else:
-            mom = spec.get("mom", spec) if k in ("regime", "score_rotation", "rotation", "ind") else None
+            mom = spec.get("mom", spec) if k in ("regime", "score_rotation", "rotation", "ind", "resid") else None
             if mom and mom.get("lookback") and mom.get("univ"):
                 r = np.where(universe(m, mom["univ"])[-1], ret(C, mom["lookback"])[-1], np.nan)
                 if np.isfinite(r).any():

@@ -538,6 +538,8 @@ def weights_for(m: Market, spec: dict) -> np.ndarray:
         return w_riskmom(m, spec["top"], spec["lookback"], spec["filt"], spec["univ"], spec["target"])
     if k == "ind":
         return w_ind(m, spec)
+    if k == "resid":
+        return w_resid(m, spec["univ"], spec["top"], spec["lookback"], spec["filt"], spec.get("beta_n", 60))
     if k == "ensemble":
         return w_ensemble(m, tuple(spec["lookbacks"]), spec["top"], spec["univ"], spec.get("buffer", 0),
                           spec["filt"], spec.get("vol_brake", 0), spec.get("rsi"))
@@ -982,3 +984,26 @@ def w_ind(m: Market, spec: dict) -> np.ndarray:
     W = _rotate(m, score, spec["top"], 1, 0, spec["univ"], trail=spec.get("trail", 0.0))
     up = _btc_up(m, spec["filt"]) if use == "confirm" else ind[:, m.idx("BTC/USD")]
     return np.where(up[:, None], W, weights_for(m, rsi_spec))
+
+
+# ================================================================ round 7: residual momentum
+def w_resid(m: Market, univ="top20", top=3, lookback=21, filt=100, beta_n=60) -> np.ndarray:
+    """RESIDUAL MOMENTUM: strip out the part of each coin's move that is just Bitcoin moving
+    (60-day beta), then hold the `top` coins whose OWN run over `lookback` days is the strongest and
+    steadiest (sum / volatility of the leftover returns). RSI dip-buying when BTC < its `filt`-day avg.
+    Round 7 (Nov 30, 2026): coin-dropout 12 mo typical +59%, bad case +29%, worst drop -37%, 19/20 runs."""
+    C = m.C
+    lr = np.diff(np.log(C), axis=0, prepend=np.nan)
+    rb = lr[:, m.idx("BTC/USD")]
+    beta = np.full(C.shape, np.nan)
+    for t in range(beta_n, len(C)):
+        x = rb[t - beta_n + 1:t + 1]
+        y = lr[t - beta_n + 1:t + 1]
+        vx = np.nanvar(x)
+        if vx > 0:
+            beta[t] = np.nanmean((y - np.nanmean(y, axis=0)) * (x - np.nanmean(x))[:, None], axis=0) / vx
+    resid = lr - beta * rb[:, None]
+    score = rolling(resid, lookback, np.nansum) / (rolling(resid, lookback, np.nanstd) * np.sqrt(lookback))
+    W = _rotate(m, np.where(ret(C, lookback) > 0, score, np.nan), top, 1, 0, univ)
+    dip = weights_for(m, dict(kind="rsi", univ="top20", buy_below=25, sell_above=70))
+    return np.where(_btc_up(m, filt)[:, None], W, dip)

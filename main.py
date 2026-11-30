@@ -437,6 +437,9 @@ def cmd_history(a) -> None:
                         filt=max(2, round(spec["filt"] / 7)) if spec["filt"] else 0, reb=1)
         elif spec["kind"] == "regime":
             spec.update(mom=weekly(spec["mom"]), rsi=weekly(spec["rsi"]), filt=max(2, round(spec["filt"] / 7)))
+        elif spec["kind"] == "resid":
+            spec.update(lookback=max(2, round(spec["lookback"] / 7)), filt=max(2, round(spec["filt"] / 7)),
+                        beta_n=max(4, round(spec.get("beta_n", 60) / 7)))
         elif spec["kind"] == "ind":   # indicators are computed on the weekly bars themselves
             spec.update(lookback=max(2, round(spec["lookback"] / 7)), filt=max(2, round(spec["filt"] / 7)))
         elif spec["kind"] == "sma":
