@@ -544,10 +544,15 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None, sty
     # the ticker tape moving smoothly
     from kbot import keys
     key_stop = keys.start() if arena else None   # arrow keys / PgUp / PgDn scroll LIVE TRADES
-    with Live(console=console, refresh_per_second=4, get_renderable=view, screen=True):
+    with Live(console=console, refresh_per_second=4, get_renderable=view, screen=True) as live:
+        size = console.size
         try:
             while stop_at is None or time.time() < stop_at:
                 now = time.time()
+                if console.size != size:      # window resized / font changed: redraw the whole screen
+                    size = console.size
+                    console.clear()
+                    live.refresh()
                 try:
                     if now - last["universe"] >= bots_settings[0].universe_refresh_s:
                         last["universe"] = now

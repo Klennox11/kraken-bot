@@ -566,6 +566,28 @@ def _pct(v: float, digits: int = 2) -> Text:
     return Text(f"{v:+.{digits}%}", "green" if v > 0 else ("red" if v < 0 else "grey50"))
 
 
+def _when(epoch: float) -> str:
+    """'7:00 PM' for today, 'Sun 7:00 PM' for earlier days (Toronto time)."""
+    try:
+        d = datetime.fromtimestamp(epoch, TORONTO)
+    except (TypeError, ValueError, OSError):
+        return ""
+    hm = d.strftime("%I:%M %p").lstrip("0")
+    return hm if d.date() == datetime.now(TORONTO).date() else f"{d.strftime('%a')} {hm}"
+
+
+def _last_trade(b) -> Text:
+    """LAST TRADE column: 'Sun 7:00 PM  sold ENA' (one line per bot, from its trade feed)."""
+    ev = [e for e in b.feed if len(e) > 3 and e[1].startswith(("BUY", "SELL"))]
+    if not ev:
+        return Text("no trades yet", "grey50")
+    t0, side = ev[-1][3], ev[-1][1].split(" ")[0]
+    same = [e for e in ev if e[1].startswith(side) and abs(e[3] - t0) < 120]   # the whole 7 pm batch
+    coins = [e[1].split(" ")[1].split("/")[0].rstrip(":") for e in same]
+    what = ("bought " if side == "BUY" else "sold ") + (coins[0] if len(coins) == 1 else f"{len(coins)} coins")
+    return Text.assemble((f"{_when(t0)}  ", "grey50"), (what, "green" if side == "BUY" else "cyan"))
+
+
 def render_arena(bots: list[Bot], mk: Market) -> Layout:
     W, H = console.size.width, console.size.height
     _drain_feed_events(mk)
@@ -609,7 +631,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     for col, just in (("#", "right"), ("BOT", "left"), ("TYPE", "left"), ("VALUE", "right"), ("P&L", "right"),
                       ("7D", "right"), ("MAX DD", "right"), ("TREND", "left"), ("MODE", "left"), ("HOLDS", "left"),
                       ("CASH", "right"), ("TONIGHT", "left"), ("FEES", "right"), ("LAST TRADE", "left")):
-        widths = {"TONIGHT": 40, "HOLDS": 22, "LAST TRADE": 26}
+        widths = {"TONIGHT": 40, "HOLDS": 22, "LAST TRADE": 28}
         t.add_column(col, justify=just, no_wrap=True, overflow="ellipsis", max_width=widths.get(col),
                      ratio=1 if col == "TONIGHT" else None)
     for i, (eq, bot) in enumerate(rows):
@@ -619,7 +641,6 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
         mode = (b.thoughts[0].split(" ")[0] if b.thoughts else "thinking").lower()
         act = (b.thoughts[1] if len(b.thoughts) > 1 else "").replace("→ if the day ended now: ", "").replace("→ ", "")
         act = act.split(" (best")[0]
-        last = next((e for e in reversed(b.feed) if e[1].startswith(("BUY", "SELL"))), None)
         t.add_row(Text(str(i + 1), "bold #ffd700" if i == 0 else "grey50"),
                   Text(bot.s.bot.upper(), "bold #ffd700" if i == 0 else "bold white"),
                   Text(STYLE_TAG.get(bot.s.bot, ("", ""))[0].lower(), "grey50"),
@@ -629,7 +650,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
                   Text(holds or "—", "white" if pos else "grey50"), Text(f"{acct.cash / eq:.0%}", "grey50"),
                   Text(act or "planning (ready a few minutes after start)", "white" if ("SELL" in act or "BUY" in act) else "grey50"),
                   Text(f"${acct.fees:,.2f}", "grey50"),
-                  Text(f"{last[0][:5]} {last[1].split(' @')[0]}" if last else "—", "grey50"))
+                  _last_trade(b))
     if bench and q:
         b_pct = q["last"] / bench["btc"] - 1
         t.add_row(Text("—", "grey50"), Text("HOLD BTC", "grey70"), Text("benchmark", "grey50"),
@@ -664,7 +685,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
         if g and g["name"] == name and g["side"] == side and g["ts"] == ts[:5] and side in ("BUY", "SELL"):
             g["coins"].append(coin); g["usd"].append(usd); g["pnl"].append(pnl); g["t"] = t_ep
         else:
-            groups.append(dict(t=t_ep, ts=ts[:5], name=name, side=side, coins=[coin], usd=[usd], pnl=[pnl], msg=msg))
+            groups.append(dict(t=t_ep, ts=ts[:5], when=_when(t_ep), name=name, side=side, coins=[coin], usd=[usd], pnl=[pnl], msg=msg))
     table_h = len(rows) + 4
     bottom_h = max(6, H - 6 - table_h - 2 - (len(rows) + 3))
     from .keys import PAGE, SCROLL
@@ -674,7 +695,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     off = SCROLL["trades"]
     tr = Text()
     for g in reversed(groups[max(0, len(groups) - lines - off):len(groups) - off]):  # newest first
-        tr.append(f"{g['ts']}  ", "grey50")
+        tr.append(f"{g['when']:>12}  ", "grey50")
         tr.append(f"{g['name'].upper():<14}", "white")
         n, coins = len(g["coins"]), g["coins"]
         shown = ", ".join(coins[:5]) + (f" +{n - 5}" if n > 5 else "")
@@ -698,13 +719,15 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
         race_rows.append((q["last"] / bench["btc"] - 1, "HOLD BTC", True))
     race_rows.sort(key=lambda r: -r[0])
     scale = max(0.005, max(abs(r[0]) for r in race_rows))
-    half = max(10, (W * 3 // 5 - 40) // 2)
+    any_neg = any(r[0] < 0 for r in race_rows)
+    full = max(20, W * 3 // 5 - 40)
+    half = full // 2 if any_neg else full      # nobody losing -> use the whole width for green bars
     race = Text()
     for pct, name, is_bench in race_rows:
         n = int(round(abs(pct) / scale * half))
         race.append(f"{name:<14}", "bold grey70" if is_bench else "white")
         if pct >= 0:
-            race.append(" " * half + "│", "grey35")
+            race.append((" " * half if any_neg else "") + "│", "grey35")
             race.append("█" * n, "grey50" if is_bench else "green")
             race.append(" " * (half - n))
         else:
@@ -755,7 +778,8 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     lay["bottom"].split_row(Layout(name="left", ratio=3), Layout(name="right", ratio=2))
     lay["bottom"]["left"].split_column(
         Layout(frame(race, "P&L RACE  (since the start · grey = just holding BTC)"), size=len(race_rows) + 2),
-        Layout(frame(tr, "RECENT TRADES  (newest first · ↑↓ PgUp PgDn to scroll · End = live)" if not off
-                     else f"RECENT TRADES  (scrolled {off} · End = live)")))
+        Layout(frame(tr, ("RECENT TRADES  (newest at the top)" if len(groups) <= lines else
+                          "RECENT TRADES  (newest at the top · PgDn = see older trades)") if not off
+                     else "RECENT TRADES  (looking at older trades · press End to go back)")))
     lay["bottom"]["right"].update(frame(market, "MARKET MOVERS"))
     return lay
