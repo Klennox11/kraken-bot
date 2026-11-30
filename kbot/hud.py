@@ -687,7 +687,7 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
         else:
             groups.append(dict(t=t_ep, ts=ts[:5], when=_when(t_ep), name=name, side=side, coins=[coin], usd=[usd], pnl=[pnl], msg=msg))
     table_h = len(rows) + 4
-    bottom_h = max(6, H - 6 - table_h - 2 - (len(rows) + 3))
+    bottom_h = max(6, H - 6 - table_h - 2 - (len(rows) + 4))
     from .keys import PAGE, SCROLL
     lines = bottom_h - 2
     PAGE["trades"] = lines
@@ -713,29 +713,53 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     if not tr.plain:
         tr.append("no trades yet", "grey50")
 
-    # ---- P&L RACE: every bot as a bar (green right / red left), HOLD BTC as the line to beat
-    race_rows = [(eq / bot.acct.start - 1, bot.s.bot.upper(), False) for eq, bot in rows]
-    if bench and q:
-        race_rows.append((q["last"] / bench["btc"] - 1, "HOLD BTC", True))
-    race_rows.sort(key=lambda r: -r[0])
-    scale = max(0.005, max(abs(r[0]) for r in race_rows))
-    any_neg = any(r[0] < 0 for r in race_rows)
-    full = max(20, W * 3 // 5 - 40)
-    half = full // 2 if any_neg else full      # nobody losing -> use the whole width for green bars
+    # ---- WHO'S WINNING: profit bar per bot around a zero line, with a ┆ marker where HOLD BTC is
+    b_pct = (q["last"] / bench["btc"] - 1) if (bench and q) else None
+    race_rows = sorted(((eq / bot.acct.start - 1, eq - bot.acct.start, bot.s.bot.upper()) for eq, bot in rows),
+                       key=lambda r: -r[0])
+    scale = max(0.01, max([abs(r[0]) for r in race_rows] + [abs(b_pct or 0)]) * 1.1)   # at least ±1%
+    half = max(8, (W * 3 // 5 - 4 - 16 - 42) // 2)
+    def pos(p):
+        return max(-half, min(half, int(round(p / scale * half))))
+    mark = pos(b_pct) if b_pct is not None else None
     race = Text()
-    for pct, name, is_bench in race_rows:
-        n = int(round(abs(pct) / scale * half))
-        race.append(f"{name:<14}", "bold grey70" if is_bench else "white")
-        if pct >= 0:
-            race.append((" " * half if any_neg else "") + "│", "grey35")
-            race.append("█" * n, "grey50" if is_bench else "green")
-            race.append(" " * (half - n))
+    race.append(f"{'':<16}", "grey50")
+    race.append(f"{'-' + format(scale, '.0%'):<{half}}", "grey42")
+    race.append("0", "grey62")
+    race.append(f"{'+' + format(scale, '.0%'):>{half}}", "grey42")
+    race.append(f"   {'PROFIT':>9} {'':>8}  VS HOLD BTC\n", "grey50")
+    def bar_line(p, color):
+        n = pos(p)
+        cells = []
+        for x in range(-half, half + 1):
+            if x == 0:
+                cells.append(("│", "grey62"))
+            elif (0 < x <= n) or (n <= x < 0):
+                cells.append(("█", color))
+            elif mark is not None and x == mark:
+                cells.append(("┆", "#ffb000"))
+            else:
+                cells.append(("·" if x % 5 == 0 else " ", "grey19"))
+        if mark is not None and mark != 0 and ((0 < mark <= n) or (n <= mark < 0)):
+            cells[mark + half] = ("┆", "black on " + color)
+        return cells
+    for pct, usd, name in race_rows:
+        color = "green" if pct > 0 else "red" if pct < 0 else "grey50"
+        race.append(f"{name:<16}", "white")
+        for ch, st in bar_line(pct, "green" if pct >= 0 else "red"):
+            race.append(ch, st)
+        race.append(f"   {'$' + format(usd, '+,.2f'):>9} {pct:>+7.2%}  ", color)
+        if b_pct is not None:
+            d = pct - b_pct
+            race.append(f"{'▲ ahead' if d > 0 else '▼ behind'} by {abs(d):.2%}\n", "green" if d > 0 else "red")
         else:
-            race.append(" " * (half - n))
-            race.append("█" * n, "grey50" if is_bench else "red")
-            race.append("│", "grey35")
-            race.append(" " * half)
-        race.append(f" {pct:+.2%}\n", "grey70" if is_bench else ("green" if pct > 0 else "red" if pct < 0 else "grey50"))
+            race.append("\n")
+    if b_pct is not None:
+        race.append(f"{'HOLD BTC':<16}", "#ffb000")
+        for ch, st in bar_line(b_pct, "grey50"):
+            race.append(ch, "#ffb000" if ch == "┆" else st)
+        race.append(f"   {'$' + format(1000 * b_pct, '+,.2f'):>9} {b_pct:>+7.2%}  ", "grey70")
+        race.append("┆ = the bar to beat\n", "#ffb000")
 
     # ---- right side: today's biggest movers (24h) + the last few market lines
     market = Text()
@@ -807,7 +831,8 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
         Layout(Panel(stats, border_style="grey30", box=box.SQUARE, style="on black", padding=(0, 1))))
     lay["bottom"].split_row(Layout(name="left", ratio=3), Layout(name="right", ratio=2))
     lay["bottom"]["left"].split_column(
-        Layout(frame(race, "P&L RACE  (since the start · grey = just holding BTC)"), size=len(race_rows) + 2),
+        Layout(frame(race, "WHO'S WINNING  (profit since the start · green = up, red = down · ┆ = just holding BTC)"),
+               size=len(race_rows) + 2 + (2 if b_pct is not None else 1)),
         Layout(frame(tr, ("RECENT TRADES  (newest at the top)" if len(groups) <= lines else
                           "RECENT TRADES  (newest at the top · PgDn = see older trades)") if not off
                      else "RECENT TRADES  (looking at older trades · press End to go back)")))
