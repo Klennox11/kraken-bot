@@ -507,6 +507,9 @@ def yearly(dates, daily) -> dict[int, float]:
 def weights_for(m: Market, spec: dict) -> np.ndarray:
     """The tested strategies, by name, so live bots run exactly the same code as the lab."""
     k = spec["kind"]
+    if k == "crowd":   # round 6: a tested strategy + "don't buy when the futures crowd is overheated"
+        from .deriv import apply_entry_gate, crowd_gate
+        return apply_entry_gate(weights_for(m, spec["base"]), crowd_gate(m, spec.get("n", 90), spec.get("q", 0.9)))
     if k == "rotation":
         return w_rotation(m, spec["top"], spec["lookback"], spec["reb"], spec["filt"], spec["univ"],
                           spec.get("score", "ret"), spec.get("buffer", 0))

@@ -203,6 +203,12 @@ class Bot:
         b.last_checked["__day"] = btc[-1][0]
         b.status["STRATEGY"] = "analyzing"
         held = {p["symbol"] for p in acct.positions()}
+        if s.lab.get("kind") == "crowd":   # fresh Bitcoin futures data (premium + long/short) for the filter
+            try:
+                from .deriv import download
+                download(["BTC/USD"], max_age_s=3 * 3600, say=lambda *_: None)
+            except Exception as e:
+                b.log("STRATEGY", f"futures data unavailable ({type(e).__name__}); filter uses the last saved data", "grey50")
         series = {c: mk.feed.closed_candles(c, 1440) for c in set(coins) | held}
         series = {c: v for c, v in series.items() if len(v) >= 30}
         m = market_from(series, {c: mk.spread_bps(c) for c in series})
@@ -447,12 +453,21 @@ def explain_all(bots: list["Bot"], mk: Market) -> None:
             continue
         else:
             spec = s.lab
-        k = spec["kind"]
+        crowd = None
+        if spec["kind"] == "crowd":   # explain the base strategy, plus the futures filter's state
+            from .deriv import crowd_gate
+            try:
+                crowd = bool(crowd_gate(m, spec.get("n", 90), spec.get("q", 0.9))[-1])
+            except Exception:
+                crowd = None
+        k = spec["base"]["kind"] if spec["kind"] == "crowd" else spec["kind"]
         try:
             row = weights_for(m, spec)[-1]
         except Exception as e:  # never let an explanation crash the arena
             bot.b.thoughts = [f"(can't explain right now: {type(e).__name__}: {str(e)[:60]})", ""]
             continue
+        if spec["kind"] == "crowd":
+            spec = spec["base"]
         target = {m.coins[j] for j in range(len(m.coins)) if row[j] > 1e-6}
         held = {p["symbol"] for p in bot.acct.positions()}
         sell, buy, keep = sorted(held - target), sorted(target - held), held & target
@@ -475,6 +490,8 @@ def explain_all(bots: list["Bot"], mk: Market) -> None:
             mode, why = "MIX", f"{len(spec['parts'])} strategies in one"
         else:
             mode, why = k.upper(), ""
+        if crowd is not None:
+            why += " · futures crowd: " + ("calm, buying allowed" if crowd else "OVERHEATED, no new buys")
 
         # line 2: what it would do now
         if sell or buy:

@@ -144,6 +144,24 @@ which coins made the list. Strategies that spread over 2+ coins and only buy con
 (On an even wider set of 296 coins the numbers drop further; BLEND stays positive in every run.)
 ADX-MOMENTUM and SUPERTREND were added to the arena; the original 11 keep running as the live test.
 
+## Round 6: Kraken Futures data (Nov 30, 2026)
+Free public data from futures.kraken.com for 139 coins: open interest, funding rates, liquidations,
+long/short ratio, perp premium (basis), taker buy/sell pressure. Tested as filters on the existing bots
+(2,646 filter x bot tests, 1-day delayed data, same train/test split, coin-dropout test).
+
+* **Didn't help:** funding rates, liquidation spikes, open interest (market-wide or per coin).
+* **Helped:** "don't open NEW positions when Bitcoin's futures crowd is overheated" — the 7-day perp
+  premium or the long/short account ratio in the top 10% of the last 90 days (closed ~20% of days).
+  Beat the original in train, test and last 12 months in ~50% of settings (luck alone: ~11%).
+
+| Bot | Last 12 mo | With filter | Max drop | Dropout runs better |
+|---|---|---|---|---|
+| ADX-MOMENTUM | +130% | **+216%** | -41% -> -32% | 20/20 |
+| BLEND | +37% | **+58%** | -24% -> -19% | 20/20 |
+
+Caveats: only ~2 years of overlapping data (futures history starts 2022-23); it hurt BTC-TREND and
+deepened SUPERTREND's worst drop. So the arena runs `adx-momentum-f` and `blend-f` NEXT TO the originals.
+
 ## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
 | Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

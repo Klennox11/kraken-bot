@@ -138,6 +138,11 @@ PROFILES["super-blend"] = dict(strategy="lab", interval=1440, exit="weights", ma
                                lab=dict(kind="blend", parts=[PROFILES[k]["lab"] for k in
                                                              ("regime", "vs-btc", "volume-mom", "trailing")]
                                         + [PROFILES["rsi-revert"]["lab"]]))
+# ---- round 6 (Kraken Futures data): the same bots + "don't open new positions when Bitcoin's futures
+# crowd is overheated" (perp premium or long/short ratio in the top 10% of the last 90 days, 1-day delay).
+# Last 12 months: ADX-MOMENTUM +129% -> +216%, BLEND +38% -> +59%; better in 20/20 coin-dropout runs.
+for _b in ("adx-momentum", "blend"):
+    PROFILES[f"{_b}-f"] = dict(PROFILES[_b], lab=dict(kind="crowd", base=PROFILES[_b]["lab"], n=90, q=0.9))
 
 # the arena's default lineup: the top 6 by the average of last-12-months return and
 # full-23.5-months yearly return (Nov 28, 2026, real Kraken fee tiers), the LOTTERY wildcard,
@@ -146,7 +151,9 @@ ARENA_DEFAULT = ["regime-max", "crazy", "vs-btc", "regime", "super-blend", "volu
                  # the steady ones (smaller returns, smaller drops)
                  "blend", "blend-5", "rsi-revert", "btc-trend",
                  # round 5: the two that also survived the coin-dropout test
-                 "adx-momentum", "supertrend"]
+                 "adx-momentum", "supertrend",
+                 # round 6: the same two bots with the futures "crowd too excited" filter
+                 "adx-momentum-f", "blend-f"]
 
 
 @dataclass
@@ -254,6 +261,8 @@ class Settings:
         if k == "ind":
             return (f"daily, best {spec['top']} by {spec['lookback']}d run confirmed by {spec['ind'].upper()}, "
                     f"BTC>{spec['filt']}d; else RSI dip-buying")
+        if k == "crowd":
+            return Settings._lab_desc(spec["base"]) + "; no new buys when BTC futures are overheated"
         if k == "ensemble":
             return (f"daily, best {spec['top']} of {spec['univ']} by {'/'.join(map(str, spec['lookbacks']))}d runs, "
                     f"vol brake; else RSI dip-buying")

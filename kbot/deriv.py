@@ -109,3 +109,56 @@ def attach(m, raw: dict | None = None) -> dict:
                     out[k][i, j] = v[col]
     m.cache["deriv"] = out
     return out
+
+
+# ---------------------------------------------------------------- round 6: the "crowd too excited" filter
+def _roll_rank(x: np.ndarray, n: int) -> np.ndarray:
+    """Percentile (0..1) of each day's value within the trailing n days; 0.5 where there's no data."""
+    out = np.full(len(x), 0.5)
+    for t in range(n, len(x)):
+        w = x[t - n:t + 1]
+        if np.isfinite(x[t]) and np.isfinite(w).sum() > n // 2:
+            out[t] = (w[np.isfinite(w)] < x[t]).sum() / max(np.isfinite(w).sum() - 1, 1)
+    return out
+
+
+def crowd_gate(m, n: int = 90, q: float = 0.9) -> np.ndarray:
+    """True = OK to open new positions. False when, YESTERDAY (1-day delay, no peeking), Bitcoin's
+    futures were overheated: 7-day avg perp premium (basis) or the long/short account ratio was in
+    the top (1-q) of the last n days. Tested in round 6 (Nov 30, 2026)."""
+    key = ("crowd", n, q)
+    if key in m.cache:
+        return m.cache[key]
+    f = ROOT / f"{perp('BTC/USD')}.json"
+    raw = json.loads(f.read_text()) if f.exists() else {}
+    day = (m.dates // 86400).astype(np.int64)
+    pos = {int(d): i for i, d in enumerate(day)}
+    basis = np.full(len(day), np.nan)
+    ls = np.full(len(day), np.nan)
+    for kind, arr in (("future-basis", basis), ("long-short-info", ls)):
+        for t, v in raw.get(kind, {}).items():
+            i = pos.get(int(t) // 86400)
+            if i is not None and v:
+                arr[i] = v[0]
+    for t in range(1, len(ls)):            # long/short: carry the last value over gaps
+        if not np.isfinite(ls[t]):
+            ls[t] = ls[t - 1]
+    b7 = np.full(len(day), np.nan)
+    for t in range(6, len(day)):
+        w = basis[t - 6:t + 1]
+        if np.isfinite(w).sum() >= 4:
+            b7[t] = np.nanmean(w)
+    ok = (_roll_rank(b7, n) <= q) & (_roll_rank(ls, n) <= q)
+    gate = np.ones(len(day), bool)
+    gate[1:] = ok[:-1]                     # 1-day delay
+    m.cache[key] = gate
+    return gate
+
+
+def apply_entry_gate(W: np.ndarray, gate: np.ndarray) -> np.ndarray:
+    """Keep coins already held; only block NEW positions on days the gate is closed."""
+    out = np.zeros_like(W)
+    for t in range(len(W)):
+        held = out[t - 1] > 0 if t else np.zeros(W.shape[1], bool)
+        out[t] = np.where((W[t] > 0) & (held | gate[t]), W[t], 0)
+    return out
