@@ -1,6 +1,0 @@
-[project]
-name = "weekly-pool"
-version = "0.1.0"
-description = "Weekly NHL tier pool: you vs pick-bots, live scoring from the NHL's free stats feed"
-requires-python = ">=3.11"
-dependencies = ["tzdata"]
