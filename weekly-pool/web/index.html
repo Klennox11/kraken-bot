@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#05070a">
+<title>Weekly Pool</title>
+<style>
+:root{
+  --bg:#05070a; --panel:#0b1016; --panel2:#0f1620; --line:#1c2733; --text:#e8eef5; --muted:#7d8b99; --dim:#4a5867;
+  --cyan:#33e1ff; --green:#3dff8f; --amber:#ffb020; --red:#ff5a6a; --gold:#ffd84d;
+  --mono:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 var(--sans)}
+button{font:inherit;color:inherit}
+.wrap{max-width:1200px;margin:0 auto;padding:12px 16px 40px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:10px 0 14px;border-bottom:1px solid var(--line)}
+.logo{font:800 22px/1 var(--mono);letter-spacing:.06em;color:var(--cyan);text-shadow:0 0 14px rgba(51,225,255,.35)}
+.logo span{color:var(--text)}
+.weeknav{display:flex;align-items:center;gap:6px;font-family:var(--mono)}
+.weeknav button{background:var(--panel2);border:1px solid var(--line);border-radius:8px;width:34px;height:34px;cursor:pointer}
+.weeknav button:disabled{opacity:.3;cursor:default}
+.weeklabel{min-width:150px;text-align:center;font-weight:700}
+.pill{margin-left:auto;font:700 13px var(--mono);padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);white-space:nowrap}
+.pill.live{color:var(--green);border-color:rgba(61,255,143,.4)}
+.pill.lock{color:var(--amber);border-color:rgba(255,176,32,.4)}
+.pill.final{color:var(--muted)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green);margin-right:6px;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.grid{display:grid;grid-template-columns:1.05fr 1fr;gap:14px;margin-top:14px}
+@media (max-width:880px){.grid{grid-template-columns:1fr}.pill{margin-left:0}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
+.card h2{margin:0 0 10px;font:700 12px var(--mono);letter-spacing:.12em;color:var(--muted);text-transform:uppercase;display:flex;justify-content:space-between;gap:8px}
+.card h2 em{font-style:normal;color:var(--dim);letter-spacing:.04em;text-transform:none}
+.span2{grid-column:1/-1}
+.note{color:var(--muted);font-size:13px}
+.banner{margin-top:14px;padding:12px 14px;border-radius:10px;border:1px solid rgba(255,176,32,.35);background:rgba(255,176,32,.07);color:#ffd9a0;font-size:14px}
+.banner.ok{border-color:rgba(61,255,143,.35);background:rgba(61,255,143,.06);color:#bff5d6}
+/* leaderboard */
+.lb-row{display:grid;grid-template-columns:28px 1fr auto;gap:4px 10px;align-items:center;padding:9px 6px;border-radius:8px;cursor:pointer}
+.lb-row:hover{background:var(--panel2)}
+.lb-row.you .name{color:var(--cyan)}
+.rank{font:800 16px var(--mono);color:var(--dim);text-align:center}
+.lb-row.first .rank{color:var(--gold)}
+.name{font-weight:700}
+.sub{font-size:12px;color:var(--muted)}
+.pts{font:800 22px var(--mono);text-align:right}
+.bar{grid-column:2/4;height:6px;border-radius:3px;background:var(--panel2);overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,#1f8fff,var(--cyan));border-radius:3px}
+.lb-row.you .bar i{background:linear-gradient(90deg,#18c46e,var(--green))}
+.lb-roster{grid-column:1/-1;margin:4px 0 2px 38px}
+.mini{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0;border-bottom:1px dashed var(--line)}
+.mini:last-child{border:0}
+/* roster cards */
+.roster{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.pc{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:1fr auto;gap:2px 8px}
+.pc.live{border-color:rgba(61,255,143,.5);box-shadow:0 0 0 1px rgba(61,255,143,.15) inset}
+.pc .pn{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc .pp{font:800 24px var(--mono);grid-row:1/3;grid-column:2;align-self:center}
+.chip{display:inline-block;font:700 11px var(--mono);padding:1px 6px;border-radius:5px;margin-right:6px;vertical-align:1px}
+.t1{background:rgba(255,216,77,.15);color:var(--gold)} .t2{background:rgba(51,225,255,.13);color:var(--cyan)}
+.t3{background:rgba(61,255,143,.12);color:var(--green)} .t4{background:rgba(200,140,255,.14);color:#cfa2ff}
+.pc .st{grid-column:1/-1;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:6px;margin-top:4px}
+.livetag{color:var(--green);font-weight:700}
+/* games + feed */
+.game{display:grid;grid-template-columns:1fr auto;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-family:var(--mono)}
+.game:last-child{border:0}
+.game .gs{font-size:12px;color:var(--muted);text-align:right}
+.game.live .gs{color:var(--green)}
+.feed div{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.feed div:last-child{border:0}
+.feed b{font-family:var(--mono);color:var(--green);min-width:28px}
+/* picker */
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.tab{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;font:700 13px var(--mono)}
+.tab.on{border-color:var(--cyan);color:var(--cyan)}
+.tab .ok{color:var(--green)}
+.sortby{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted)}
+.sortby button{background:none;border:1px solid var(--line);border-radius:6px;padding:4px 8px;cursor:pointer;font-size:12px}
+.sortby button.on{border-color:var(--amber);color:var(--amber)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font:700 11px var(--mono);color:var(--muted);text-align:right;padding:6px;letter-spacing:.06em;position:sticky;top:0;background:var(--panel)}
+th:nth-child(2),td:nth-child(2){text-align:left}
+td{padding:7px 6px;border-top:1px solid var(--line);text-align:right;font-family:var(--mono)}
+td:nth-child(2){font-family:var(--sans)}
+tr.pick{cursor:pointer}
+tr.pick:hover td{background:var(--panel2)}
+tr.sel td{background:rgba(51,225,255,.09)}
+tr.sel td:first-child{color:var(--cyan)}
+.many{color:var(--green);font-weight:700} .few{color:var(--dim)}
+.tablewrap{max-height:430px;overflow:auto;border-radius:8px}
+.savebar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.save{background:var(--cyan);color:#001018;border:0;border-radius:9px;padding:10px 18px;font-weight:800;cursor:pointer}
+.save:disabled{background:var(--panel2);color:var(--dim);cursor:default}
+.ghost{background:none;border:1px solid var(--line);border-radius:9px;padding:9px 14px;cursor:pointer;color:var(--muted)}
+.chosen{display:flex;flex-wrap:wrap;gap:6px}
+.chosen span{font-size:12px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:3px 7px}
+.standings td:nth-child(2){font-weight:700}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px 18px;font-size:13px;color:var(--muted)}
+.rules b{color:var(--text)}
+.err{color:var(--red)}
+@media (max-width:600px){
+  .wrap{padding:10px 12px 90px}
+  th:nth-child(7),td:nth-child(7){display:none}
+  td,th{padding:7px 4px}
+  td:nth-child(2) .sub{display:none}
+  .tablewrap{max-height:none}
+  .savebar{position:sticky;bottom:0;background:var(--panel);padding:10px 0 6px;margin-bottom:-6px;z-index:2}
+  .sortby{margin-left:0}
+}
+.empty{color:var(--dim);font-size:14px;padding:6px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">WEEKLY<span>POOL</span></div>
+    <div class="weeknav">
+      <button id="prev" aria-label="previous week">◀</button>
+      <div class="weeklabel" id="weeklabel">…</div>
+      <button id="next" aria-label="next week">▶</button>
+    </div>
+    <div class="pill" id="status">loading…</div>
+  </header>
+  <div id="banner"></div>
+  <div class="grid">
+    <section class="card span2" id="pickcard" hidden>
+      <h2>Make your picks <em id="pickhint"></em></h2>
+      <div class="tabs" id="tabs"></div>
+      <div class="tablewrap"><table id="picktable"></table></div>
+      <div class="savebar">
+        <button class="save" id="save" disabled>Save picks</button>
+        <button class="ghost" id="cancel" hidden>Cancel</button>
+        <span id="savemsg" class="note"></span>
+      </div>
+      <div class="chosen" id="chosen" style="margin-top:10px"></div>
+    </section>
+    <section class="card">
+      <h2>Leaderboard <em id="lbhint">tap a name to see their team</em></h2>
+      <div id="lb"></div>
+    </section>
+    <section class="card">
+      <h2>Your team <em id="teamhint"></em></h2>
+      <div id="team"></div>
+    </section>
+    <section class="card">
+      <h2>Tonight's games <em id="gamehint"></em></h2>
+      <div id="games"></div>
+    </section>
+    <section class="card">
+      <h2>Latest points <em>picked players only</em></h2>
+      <div class="feed" id="feed"></div>
+    </section>
+    <section class="card span2">
+      <h2>Season standings <em>weekly finish → 10, 8, 6, 5, 4 points</em></h2>
+      <div id="standings"></div>
+    </section>
+    <section class="card span2">
+      <h2>Rules</h2>
+      <div class="rules">
+        <div><b>Picks:</b> 2 players from each of 4 tiers (8 total), every week.</div>
+        <div><b>Lock:</b> picks lock when the week's first game starts (Monday).</div>
+        <div><b>Goal</b> 2 · <b>Assist</b> 1 · <b>Overtime</b> +1 · <b>Shorthanded</b> +1 (bonuses stack, shootouts don't count).</div>
+        <div><b>Tiers:</b> rebuilt weekly from season pool-points per game. GP WK = games that week: more games, more chances.</div>
+        <div><b>Bots:</b> CHALK (best scorers) · SCHEDULE (most games) · HOT HAND (last 2 weeks) · RANDOM (darts).</div>
+        <div><b>Season:</b> weekly finish earns 10/8/6/5/4 points. Most points in April = season champ.</div>
+      </div>
+    </section>
+  </div>
+</div>
+<script>
+const TZ = "America/Toronto";
+let S = null, week = null, tab = 0, sortKey = "rate", sel = new Set(), editing = false, openRow = null, timer = null;
+const $ = id => document.getElementById(id);
+function h(tag, attrs, ...kids){
+  const e = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs||{})){
+    if (k === "class") e.className = v; else if (k === "onclick") e.onclick = v; else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+const fmtDay = iso => new Date(iso + "T12:00:00Z").toLocaleDateString("en-CA",{month:"short",day:"numeric",timeZone:"UTC"});
+const fmtTime = iso => new Date(iso).toLocaleString("en-CA",{weekday:"short",hour:"numeric",minute:"2-digit",timeZone:TZ});
+const fmtClock = iso => new Date(iso).toLocaleTimeString("en-CA",{hour:"numeric",minute:"2-digit",timeZone:TZ});
+function until(iso){
+  let s = Math.max(0,(new Date(iso) - Date.now())/1000);
+  const d = Math.floor(s/86400); s -= d*86400; const hh = Math.floor(s/3600); const mm = Math.floor((s%3600)/60);
+  return d ? `${d}d ${hh}h` : hh ? `${hh}h ${mm}m` : `${mm}m`;
+}
+async function load(){
+  try{
+    const r = await fetch("/api/state" + (week ? "?week=" + week : ""), {cache:"no-store"});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.status);
+    S = data; if (!week) week = S.monday;
+    render();
+  }catch(e){ $("status").textContent = "can't reach the pool app"; $("status").className = "pill"; }
+  clearTimeout(timer);
+  timer = setTimeout(load, S && S.games_live ? 20000 : 60000);
+  loadStandings();
+}
+async function loadStandings(){
+  try{
+    const d = await (await fetch("/api/weeks",{cache:"no-store"})).json();
+    const rows = d.standings.rows, box = $("standings"); box.replaceChildren();
+    if (!rows.length){ box.append(h("div",{class:"empty"},"No finished weeks yet. The first standings appear after Sunday's games.")); return; }
+    const t = h("table",{class:"standings"}, h("tr",{}, ...["#","Player","Season pts","Weekly wins","Weeks","Pool pts"].map(x=>h("th",{},x))));
+    rows.forEach((r,i)=>t.append(h("tr",{}, h("td",{},i+1), h("td",{style: r.name===S.you?"color:var(--cyan)":""}, r.name), h("td",{},r.season), h("td",{},r.wins), h("td",{},r.weeks), h("td",{},r.pool_pts))));
+    box.append(t);
+  }catch(e){}
+}
+function me(){ return S.entries.find(e => e.kind === "you"); }
+function render(){
+  const weeks = S.weeks, i = weeks.indexOf(S.monday);
+  $("weeklabel").textContent = `${fmtDay(S.monday)} – ${fmtDay(S.sunday)}`;
+  $("prev").disabled = i <= 0; $("next").disabled = i < 0 || i >= weeks.length - 1;
+  renderStatus();
+  renderBanner(); renderPicker(); renderBoard(); renderTeam(); renderGames(); renderFeed();
+}
+function renderStatus(){
+  const st = $("status");
+  if (S.over){ st.className = "pill final"; st.textContent = "FINAL"; }
+  else if (S.games_live){ st.className = "pill live"; st.replaceChildren(h("span",{class:"dot"}), `LIVE · ${S.games_live} game${S.games_live>1?"s":""} on`); }
+  else if (!S.locked){ st.className = "pill lock"; st.textContent = `Picks lock in ${until(S.lock)}`; }
+  else { st.className = "pill"; st.textContent = `${S.games_done}/${S.games_total} games played`; }
+}
+function renderBanner(){
+  const b = $("banner"); b.replaceChildren(); const m = me();
+  if (S.over) return;
+  if (!S.locked && !m) b.append(h("div",{class:"banner"}, `Make your picks before ${fmtTime(S.lock)} (the week's first game). The bots already picked. Their teams are revealed at the lock.`));
+  else if (!S.locked && m) b.append(h("div",{class:"banner ok"}, `You're in for this week. You can change your picks until ${fmtTime(S.lock)}.`));
+  else if (S.locked && !m) b.append(h("div",{class:"banner"}, "This week already started. You can still join as practice: only games that start AFTER you save count for you."));
+  else if (m && m.late) b.append(h("div",{class:"banner"}, `Practice entry: only games starting after ${fmtTime(m.picked_at)} count for you.`));
+}
+function renderPicker(){
+  const m = me(), card = $("pickcard");
+  const canPick = !S.over && (!S.locked || !m || editing);
+  const show = canPick && (!m || editing);
+  card.hidden = !show;
+  if (!show) return;
+  if (!sel.size && m) m.roster.forEach(r => sel.add(r.id));
+  $("pickhint").textContent = S.locked ? "practice: only games after you save count" : `locks ${fmtTime(S.lock)}`;
+  const tabs = $("tabs"); tabs.replaceChildren();
+  S.tiers.forEach((tier,k)=>{
+    const n = tier.filter(p=>sel.has(p.id)).length;
+    tabs.append(h("button",{class:"tab"+(k===tab?" on":""), onclick:()=>{tab=k; renderPicker();}}, `TIER ${k+1} `, h("span",{class: n===S.picks_per_tier?"ok":""}, `${n}/${S.picks_per_tier}`)));
+  });
+  const sb = h("div",{class:"sortby"},"sort:");
+  [["rate","pts/gm"],["games","games"],["hot","last 2 wks"]].forEach(([k,l])=>sb.append(h("button",{class:sortKey===k?"on":"", onclick:()=>{sortKey=k; renderPicker();}}, l)));
+  tabs.append(sb);
+  const tier = [...S.tiers[tab]].sort((a,b)=> (b[sortKey]-a[sortKey]) || (b.rate-a.rate));
+  const t = $("picktable"); t.replaceChildren();
+  t.append(h("tr",{}, ...["","PLAYER","TEAM","GP WK","PTS/GM","LAST 2 WK","SEASON PTS"].map(x=>h("th",{},x))));
+  const chosenHere = S.tiers[tab].filter(p=>sel.has(p.id)).length;
+  tier.forEach(p=>{
+    const on = sel.has(p.id);
+    t.append(h("tr",{class:"pick"+(on?" sel":""), onclick:()=>{
+      if (on) sel.delete(p.id); else if (chosenHere < S.picks_per_tier) sel.add(p.id); else return flash(`Tier ${tab+1} is full: tap a picked player to swap them out.`);
+      renderPicker();
+    }},
+      h("td",{}, on?"●":"○"), h("td",{}, p.name, h("span",{class:"sub"}, "  " + p.pos)), h("td",{}, p.team),
+      h("td",{class: p.games>=4?"many":p.games<=2?"few":""}, p.games), h("td",{}, p.rate.toFixed(2)),
+      h("td",{}, p.hot ? p.hot.toFixed(2) : "–"), h("td",{}, p.season_pts)));
+  });
+  const all = S.tiers.flat(), total = S.tiers.length * S.picks_per_tier;
+  $("chosen").replaceChildren(...[...sel].map(id=>{ const p = all.find(x=>x.id===id); const k = S.tiers.findIndex(tt=>tt.some(x=>x.id===id));
+    return p ? h("span",{}, h("b",{class:"chip t"+(k+1)}, "T"+(k+1)), p.name) : null; }));
+  const ok = sel.size === total && S.tiers.every(tt=>tt.filter(p=>sel.has(p.id)).length===S.picks_per_tier);
+  $("save").disabled = !ok; $("save").textContent = ok ? "Save picks" : `Pick ${total - sel.size} more`;
+  $("cancel").hidden = !(m && editing);
+}
+function flash(msg){ $("savemsg").textContent = msg; $("savemsg").className = "note"; }
+$("save").onclick = async ()=>{
+  if (S.locked && me() && !confirm("Changing practice picks restarts your count from now. Continue?")) return;
+  $("save").disabled = true;
+  try{
+    const r = await fetch("/api/picks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({week:S.monday,picks:[...sel]})});
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.message);
+    editing = false; sel.clear(); $("savemsg").textContent = ""; await load();
+  }catch(e){ $("savemsg").textContent = "Not saved: " + e.message; $("savemsg").className = "note err"; $("save").disabled = false; }
+};
+$("cancel").onclick = ()=>{ editing = false; sel.clear(); render(); };
+$("prev").onclick = ()=>{ const i = S.weeks.indexOf(S.monday); if (i>0){ week = S.weeks[i-1]; editing=false; sel.clear(); load(); } };
+$("next").onclick = ()=>{ const i = S.weeks.indexOf(S.monday); if (i<S.weeks.length-1){ week = S.weeks[i+1]; editing=false; sel.clear(); load(); } };
+function renderBoard(){
+  const box = $("lb"); box.replaceChildren();
+  const max = Math.max(1, ...S.entries.map(e=>e.pts));
+  S.entries.forEach(e=>{
+    const you = e.kind === "you";
+    const row = h("div",{class:"lb-row"+(you?" you":"")+(e.rank===1&&e.pts>0?" first":""), onclick:()=>{ openRow = openRow===e.name?null:e.name; renderBoard(); }},
+      h("div",{class:"rank"}, e.rank),
+      h("div",{}, h("div",{class:"name"}, e.name + (e.late?" (practice)":"")),
+        h("div",{class:"sub"}, you ? (e.live ? `${e.live} playing now · ` : "") + `${e.left} games left` : (S.locked ? `${e.left} games left` : e.about))),
+      h("div",{class:"pts"}, e.pts),
+      h("div",{class:"bar"}, h("i",{style:`width:${Math.round(100*e.pts/max)}%`})));
+    if (openRow === e.name){
+      const r = h("div",{class:"lb-roster"});
+      if (!e.roster.length) r.append(h("div",{class:"sub"}, S.locked ? "no picks" : "picks revealed when the week locks"));
+      e.roster.forEach(p=>r.append(h("div",{class:"mini"}, h("span",{}, h("b",{class:"chip t"+p.tier},"T"+p.tier), p.name, h("span",{class:"sub"}," "+p.team)), h("span",{}, p.live?h("span",{class:"livetag"},"LIVE "):"", `${p.pts} pts`))));
+      row.append(r);
+    }
+    box.append(row);
+  });
+  if (!me() && !S.over) box.append(h("div",{class:"empty"}, "You're not in this week yet: make your picks above."));
+}
+function renderTeam(){
+  const box = $("team"); box.replaceChildren(); const m = me();
+  $("teamhint").replaceChildren();
+  if (!m){ box.append(h("div",{class:"empty"}, S.over ? "You didn't play this week." : "No picks yet.")); return; }
+  if (!S.over && (!S.locked || m.late)) $("teamhint").append(h("button",{class:"ghost", style:"padding:3px 10px;font-size:12px", onclick:()=>{ editing=true; sel.clear(); m.roster.forEach(r=>sel.add(r.id)); render(); window.scrollTo({top:0,behavior:"smooth"}); }}, "change picks"));
+  const g = h("div",{class:"roster"});
+  [...m.roster].sort((a,b)=>a.tier-b.tier||b.pts-a.pts).forEach(p=>{
+    const parts = [];
+    if (p.g) parts.push(`${p.g}G`); if (p.a) parts.push(`${p.a}A`); if (p.ot) parts.push(`OT+${p.ot}`); if (p.sh) parts.push(`SH+${p.sh}`);
+    const status = p.live ? h("span",{class:"livetag"}, "● LIVE NOW") : p.left ? `next: ${fmtTime(p.next)}` : `done (${p.played}/${p.games} gp)`;
+    g.append(h("div",{class:"pc"+(p.live?" live":"")},
+      h("div",{class:"pn"}, h("b",{class:"chip t"+p.tier},"T"+p.tier), p.name),
+      h("div",{class:"pp", style: p.pts?"color:var(--green)":"color:var(--dim)"}, p.pts),
+      h("div",{class:"sub"}, `${p.team} ${p.pos} · ${parts.join(" ") || "no points yet"}`),
+      h("div",{class:"st"}, h("span",{}, status), h("span",{}, `${p.played}/${p.games} games`))));
+  });
+  box.append(g);
+}
+function renderGames(){
+  const box = $("games"); box.replaceChildren();
+  $("gamehint").textContent = S.games_live ? "updates every 20 s" : "";
+  if (!S.today.length){ box.append(h("div",{class:"empty"}, "No games today.")); return; }
+  const mine = new Set((me()?.roster||[]).map(r=>r.team));
+  S.today.forEach(g=>{
+    const live = g.state==="LIVE"||g.state==="CRIT", done = g.state==="OFF"||g.state==="FINAL";
+    const per = g.ptype==="OT" ? "OT" : g.ptype==="SO" ? "SO" : `P${g.period}`;
+    const right = live ? (g.intermission ? `${per} intermission` : `${per} ${g.clock}`) : done ? (g.ptype==="REG"?"Final":"Final/"+g.ptype) : fmtClock(g.start);
+    const score = (live||done) ? `${g.away} ${g.away_score}  –  ${g.home_score} ${g.home}` : `${g.away} @ ${g.home}`;
+    const star = (mine.has(g.away)||mine.has(g.home)) ? " ★" : "";
+    box.append(h("div",{class:"game"+(live?" live":"")}, h("div",{}, score + star), h("div",{class:"gs"}, live?h("span",{class:"dot"}):"", right)));
+  });
+  if (mine.size) box.append(h("div",{class:"sub",style:"margin-top:6px"}, "★ = one of your players is in this game"));
+}
+function renderFeed(){
+  const box = $("feed"); box.replaceChildren();
+  if (!S.feed.length){ box.append(h("div",{class:"empty"}, "No points yet this week.")); return; }
+  S.feed.forEach(f=>box.append(h("div",{}, h("b",{}, "+"+f.pts), h("span",{}, `${f.name} ${f.what.replace("+OT"," (OT)").replace("+SH"," (shorthanded)")}`,
+    h("div",{class:"sub"}, `${f.game} · ${fmtDay(f.date)} · ${f.who.map(w=>w===S.you?"YOU":w).join(", ")}`)))));
+}
+setInterval(()=>{ if (S && !S.locked && !S.over) renderStatus(); }, 30000);
+load();
+</script>
+</body>
+</html>
