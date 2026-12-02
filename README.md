@@ -9,6 +9,7 @@ API key needed.
 uv run main.py arena           # same, without auto-restart (Ctrl+C to stop)
 uv run main.py tournament      # backtest bots on real Kraken history and rank them
 uv run main.py history         # 13-year, year-by-year check (weekly candles)
+uv run main.py arena --every-coin   # just for fun: same bots + rules, every Kraken coin, separate accounts
 uv run main.py replay          # watch the bots race through a past market (2017, 2018, 2020-21, 2022, 2023-24, last-year)
 uv run main.py lab --months    # re-run the whole strategy search
 uv run main.py compare         # live paper results so far

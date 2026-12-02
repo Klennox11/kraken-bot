@@ -9,9 +9,12 @@ ROOT = Path(__file__).resolve().parent.parent
 DB = ROOT / "paper_kraken.db"
 
 
+TAG = ""   # "-everycoin" for the separate EVERY COIN arena (its own accounts, nothing shared)
+
+
 def db_for(bot: str) -> Path:
-    """Each bot has its own fake account file."""
-    return ROOT / f"paper_{bot}.db"
+    """Each bot has its own fake account file (a separate set for the EVERY COIN arena)."""
+    return ROOT / f"paper_{bot}{TAG}.db"
 
 
 def walk_book(levels: list[tuple[float, float]], usd: float | None = None, qty: float | None = None):

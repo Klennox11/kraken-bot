@@ -536,7 +536,9 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None, sty
     last = dict(universe=0.0, strat=0.0, eq=0.0, tier=0.0, stats=0.0, beat=time.time(), think=0.0)
     from kbot.paper import ROOT
     import json as _json
-    bench_f = ROOT / "arena_benchmark.json"   # BTC price when the arena first started
+    from kbot import paper as _paper
+    bench_f = ROOT / f"arena_benchmark{_paper.TAG}.json"   # BTC price when the arena first started
+    mk.label = "EVERY COIN · paper" if _paper.TAG else None
     for bot in bots:
         bot.refresh_stats()
         bot.load_trade_history()  # LIVE TRADES survives restarts
@@ -615,7 +617,14 @@ def cmd_run(a) -> None:
 
 def cmd_arena(a) -> None:
     names = a.bots or (list(PROFILES) if a.all else ARENA_DEFAULT)
-    _live([settings(a, n) for n in names], arena=True, minutes=a.minutes, style=a.style)
+    ss = [settings(a, n) for n in names]
+    if a.every_coin:   # just for fun: same bots + rules, but every Kraken coin is allowed
+        from kbot.lab import every_coin_spec
+        for s in ss:
+            s.min_volume_usd, s.max_spread_bps = 0, 1e9
+            if s.lab:
+                s.lab = every_coin_spec(s.lab)
+    _live(ss, arena=True, minutes=a.minutes, style=a.style)
 
 
 # ---------------------------------------------------------------- results
@@ -732,7 +741,8 @@ def cmd_reset(a) -> None:
         PaperAccount(Settings().start_balance, db_for(n)).reset()
     if a.bot == "all":  # also restart the HOLD BTC benchmark
         from kbot.paper import ROOT
-        (ROOT / "arena_benchmark.json").unlink(missing_ok=True)
+        from kbot import paper as _paper
+        (ROOT / f"arena_benchmark{_paper.TAG}.json").unlink(missing_ok=True)
     console.print(f"[bold {GREEN}]Wiped: {a.bot}. Next run starts fresh at $1,000.[/]")
 
 
@@ -790,6 +800,7 @@ def main() -> None:
     x.add_argument("--minutes", type=float, help="stop after N minutes")
     x.set_defaults(func=cmd_run)
     x = sub.add_parser("arena", help="ALL bots live at once with a leaderboard")
+    x.add_argument("--every-coin", action="store_true", help="the separate EVERY COIN arena (all Kraken coins, own accounts)")
     common(x, one_bot=False)
     x.add_argument("--bots", nargs="+", choices=bot_names, help="only these bots")
     x.add_argument("--all", action="store_true", help="every bot (default: top 6 + lottery + 4 steady bots)")
@@ -797,11 +808,15 @@ def main() -> None:
                    help="pro = trading-desk table (default), cards = one card per bot, classic = neon arcade")
     x.add_argument("--minutes", type=float, help="stop after N minutes")
     x.set_defaults(func=cmd_arena)
-    sub.add_parser("compare", help="live paper results of every bot").set_defaults(func=cmd_compare)
+    x = sub.add_parser("compare", help="live paper results of every bot")
+    x.add_argument("--every-coin", action="store_true", help="the EVERY COIN arena's accounts")
+    x.set_defaults(func=cmd_compare)
     x = sub.add_parser("holdings", help="what every bot owns right now")
+    x.add_argument("--every-coin", action="store_true", help="the separate EVERY COIN arena (all Kraken coins, own accounts)")
     x.add_argument("--bot", choices=bot_names + ["all"], default="all")
     x.set_defaults(func=cmd_holdings)
     x = sub.add_parser("trades", help="every buy and sell (scrollable), or --csv for Excel")
+    x.add_argument("--every-coin", action="store_true", help="the separate EVERY COIN arena (all Kraken coins, own accounts)")
     x.add_argument("--bot", choices=bot_names + ["all"], default="all")
     x.add_argument("--csv", action="store_true", help="save to trades.csv")
     x.set_defaults(func=cmd_trades)
@@ -813,9 +828,13 @@ def main() -> None:
     x.add_argument("--speed", type=float, help="frames per second (default 2 for weekly, 6 for daily)")
     x.set_defaults(func=cmd_replay)
     x = sub.add_parser("reset", help="wipe a paper account")
+    x.add_argument("--every-coin", action="store_true", help="the separate EVERY COIN arena (all Kraken coins, own accounts)")
     x.add_argument("--bot", choices=bot_names + ["all"], default="day")
     x.set_defaults(func=cmd_reset)
     a = p.parse_args()
+    if getattr(a, "every_coin", False):
+        from kbot import paper
+        paper.TAG = "-everycoin"
     a.func(a)
 
 

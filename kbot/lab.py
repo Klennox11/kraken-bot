@@ -1032,3 +1032,21 @@ def weekly_spec(spec: dict) -> dict:
     elif k == "blend":
         spec["parts"] = [weekly_spec(p) for p in spec["parts"]]
     return spec
+
+
+def every_coin_spec(spec: dict) -> dict:
+    """The same strategy, but its shopping list is EVERY coin instead of the top 20-30 most traded."""
+    import copy
+    spec = copy.deepcopy(spec)
+
+    def walk(x):
+        if isinstance(x, dict):
+            if isinstance(x.get("univ"), str) and x["univ"].startswith("top"):
+                x["univ"] = "top1000"
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(spec)
+    return spec

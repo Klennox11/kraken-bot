@@ -600,7 +600,8 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
     left = int((nxt - datetime.now(timezone.utc)).total_seconds())
     clock = f"{left // 3600:02d}:{left // 60 % 60:02d}:{left % 60:02d}"
     soon = left <= 600
-    title = Text.assemble(banner("KRAKEN"), "\n", ("A R E N A  ·  paper trading", "grey50"))
+    title = Text.assemble(banner("KRAKEN"), "\n", (getattr(mk, "label", None) or "A R E N A  ·  paper trading",
+                                                    "bold #ffb000" if getattr(mk, "label", None) else "grey50"))
     count = Text.assemble(banner(clock, ["#ffb000", "#ffc94d", "#ffd980"] if not soon else ["#ff5f5f"] * 3), "\n",
                           ("NEXT TRADE · 7 PM TORONTO" if not soon else "TRADING IN A FEW MINUTES", "grey50"))
     stats = Text()
