@@ -67,6 +67,7 @@ class Market:
         b.status["MARKET"] = "scanning"
         markets = self.rest.markets(s)
         self.markets = markets
+        self.mins = {m["symbol"]: (m.get("ordermin", 0), m.get("costmin", 0)) for m in markets}
         new = {m["symbol"]: m for m in markets if m["tradable"] or m["symbol"] in always}
         added = set(new) - set(self.tradable)
         removed = set(self.tradable) - set(new)
@@ -290,7 +291,7 @@ class Bot:
             bids, asks = mk.feed.book(sym)
             reserved = sum(o["usd"] * (1 + fee_rate) for o in b.pending.values())
             usd = min(acct.equity() * sig.get("weight", s.position_pct), (acct.cash - reserved) / (1 + fee_rate))
-            if usd < 2:  # Kraken's minimum order is about $0.50; below $2 isn't worth the fee
+            if usd < 2:  # never worth the fee (Kraken's real per-coin minimum is checked below)
                 b.log("TRADER", f"skip {sym}: not enough cash", "red")
                 continue
             if maker:
@@ -300,6 +301,11 @@ class Bot:
                 b.pending[sym] = {"limit": limit, "usd": usd, "sig": sig,
                                   "expires": time.time() + s.entry_timeout_candles * s.interval * 60}
                 b.log("TRADER", f"ORDER {sym}: limit buy ${usd:,.0f} @ {limit:.6g}", "cyan")
+                continue
+            omin, cmin = getattr(mk, "mins", {}).get(sym, (0, 0))
+            if asks and (usd / asks[0][0] < omin or usd < max(cmin, 0.5)):
+                b.log("TRADER", f"skip {sym}: ${usd:,.2f} is below Kraken's minimum order "
+                                f"({omin:g} coins ≈ ${omin * asks[0][0]:,.2f})", "grey50")
                 continue
             qty, spent, avg = walk_book(asks, usd=usd)
             if qty <= 0:

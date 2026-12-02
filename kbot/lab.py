@@ -310,12 +310,19 @@ def w_rotation(m: Market, top=1, lookback=30, reb=1, filt=50, univ="top30", scor
     return W
 
 
+RSI_SLOT_N = None   # EVERY COIN arena "option 2": each dip buy gets 1/RSI_SLOT_N of the money, as if the list were that long
+
+
 def w_rsi(m: Market, univ="top10", rsi_len=14, buy_below=20, sell_above=70, trend=0):
-    """RSI mean reversion: buy a coin when its RSI drops below `buy_below`, sell above `sell_above`."""
+    """RSI mean reversion: buy a coin when its RSI drops below `buy_below`, sell above `sell_above`.
+    Each coin gets an equal slot of the shopping list (1/20 for the top 20)."""
     C = m.C
     rv = rsi(C, rsi_len)
     ok = (C > sma(C, trend)) if trend else np.ones_like(C, bool)
-    return slots(stateful((rv < buy_below) & ok, rv > sell_above), universe(m, univ))
+    W = stateful((rv < buy_below) & ok, rv > sell_above)
+    if RSI_SLOT_N:
+        return W * universe(m, univ) / RSI_SLOT_N
+    return slots(W, universe(m, univ))
 
 
 def w_sma(m: Market, univ="BTC+ETH", n=50):

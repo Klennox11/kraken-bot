@@ -52,6 +52,7 @@ class KrakenREST:
         pairs = self._get("AssetPairs")
         names = {k: _v2(v["wsname"]) for k, v in pairs.items()
                  if v.get("wsname") and v.get("status", "online") == "online"}
+        mins = {k: (float(v.get("ordermin") or 0), float(v.get("costmin") or 0)) for k, v in pairs.items()}
         tick = self._get("Ticker")
         out = []
         for k, t in tick.items():
@@ -71,6 +72,8 @@ class KrakenREST:
                 "spread_bps": (ask - bid) / ((ask + bid) / 2) * 1e4,
                 "change_pct": (last / open_ - 1) * 100,
                 "stable": base in s.not_traded or pegged,
+                # Kraken's real minimum order: at least `ordermin` coins AND at least `costmin` dollars
+                "ordermin": mins.get(k, (0, 0))[0], "costmin": mins.get(k, (0, 0))[1],
             })
         out.sort(key=lambda m: -m["vol_usd"])
         for m in out:
