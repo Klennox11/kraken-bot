@@ -532,7 +532,11 @@ def _live(bots_settings: list[Settings], arena: bool, minutes: float | None, sty
     bots = [Bot(s, PaperAccount(s.start_balance, db_for(s.bot)), None if arena else market_board)
             for s in bots_settings]
     always = {c for s in bots_settings for c in s.only_coins}
-    mk = Market(bots_settings[0], market_board, {s.interval for s in bots_settings})
+    import copy as _copy
+    watch = _copy.copy(bots_settings[0])   # watch the loosest coin list any bot needs; each bot filters its own
+    watch.min_volume_usd = min(s.min_volume_usd for s in bots_settings)
+    watch.max_spread_bps = max(s.max_spread_bps for s in bots_settings)
+    mk = Market(watch, market_board, {s.interval for s in bots_settings})
     last = dict(universe=0.0, strat=0.0, eq=0.0, tier=0.0, stats=0.0, beat=time.time(), think=0.0)
     from kbot.paper import ROOT
     import json as _json

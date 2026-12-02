@@ -176,6 +176,16 @@ deepened SUPERTREND's worst drop. So the arena runs `adx-momentum-f` and `blend-
   bots), worst drop -37%, profitable 19/20 runs. 13-year weekly check: up 10 of 13 years.
   Caution: 30-day lookback or top-30 universe were clearly worse, so it's somewhat setting-sensitive.
 
+## Round 8: wild theories on every coin (Dec 2, 2026)
+~550 ideas on all ~590 Kraken coins with real fees, spreads and ~$5 minimum orders: 1-day reversals,
+volume breakouts, BTC lead-lag, squeezes, RSI(3) snaps, fallen angels, quiet accumulation, calendar
+effects, band rides, capitulation, all-in rotation. Winner: **`ath-breakout`**: buy coins closing at a
+new all-time high ($100k+/day volume, spread < 1%), up to 3 at a time, sell below the 20-day average,
+only while BTC > its 50-day average. Daily: +476% total / +395% last 12 months on the arena's coin list,
+coin-dropout 10/10 profitable; 13-year weekly check +48% a year since 2018, worst year -18%
+(2018 -12%, 2022 -9%). The arena now watches ~300 coins (the loosest list any bot needs); every other
+bot keeps its own volume/spread filter, so their decisions don't change.
+
 ## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
 | Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

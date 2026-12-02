@@ -146,6 +146,10 @@ for _b in ("adx-momentum", "blend"):
 # ---- round 7: RESIDUAL-MOM, the best new strategy (most robust bad case of the strong bots)
 PROFILES["resid-mom"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=20,
                              lab=dict(kind="resid", univ="top20", top=3, lookback=21, filt=100))
+# ---- round 8 (wild theories on every coin): ATH-BREAKOUT, buy coins making new all-time highs
+PROFILES["ath-breakout"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=10,
+                                min_volume_usd=10_000, max_spread_bps=100,   # needs the wider coin list it was tested on
+                                lab=dict(kind="ath", liq=100_000, top=3, filt=50, exit=20, max_spread=100))
 
 # the arena's default lineup: the top 6 by the average of last-12-months return and
 # full-23.5-months yearly return (Nov 28, 2026, real Kraken fee tiers), the LOTTERY wildcard,
@@ -158,7 +162,9 @@ ARENA_DEFAULT = ["regime-max", "crazy", "vs-btc", "regime", "super-blend", "volu
                  # round 6: the same two bots with the futures "crowd too excited" filter
                  "adx-momentum-f", "blend-f",
                  # round 7: residual momentum (coins rising on their own, not just with Bitcoin)
-                 "resid-mom"]
+                 "resid-mom",
+                 # round 8: buys coins closing at a new all-time high
+                 "ath-breakout"]
 
 
 @dataclass
@@ -266,6 +272,9 @@ class Settings:
         if k == "ind":
             return (f"daily, best {spec['top']} by {spec['lookback']}d run confirmed by {spec['ind'].upper()}, "
                     f"BTC>{spec['filt']}d; else RSI dip-buying")
+        if k == "ath":
+            return (f"daily, coins closing at a new all-time high (${spec['liq'] / 1000:,.0f}k+/day), best {spec['top']}, "
+                    f"sell below {spec['exit']}d avg, only while BTC>{spec['filt']}d")
         if k == "resid":
             return (f"daily, best {spec['top']} of {spec['univ']} by their OWN {spec['lookback']}d run "
                     f"(Bitcoin's part removed), BTC>{spec['filt']}d; else RSI dip-buying")

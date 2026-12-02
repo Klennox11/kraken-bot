@@ -104,6 +104,17 @@ class Market:
                 self.history_q.append((sym, iv))
                 time.sleep(5)
 
+    def coins_for(self, s) -> list[str]:
+        """The coins one bot may use: the arena watches the loosest list any bot needs, and each bot
+        keeps its own volume/spread filter (so adding ATH-BREAKOUT doesn't change the other bots)."""
+        out = []
+        for c, rec in self.tradable.items():
+            if c not in self.warmed.get(1440, set()):
+                continue
+            if c == "BTC/USD" or (rec.get("vol_usd", 0) >= s.min_volume_usd and rec.get("spread_bps", 1e9) <= s.max_spread_bps):
+                out.append(c)
+        return out
+
     def ready(self, iv: int) -> int:
         return len(self.warmed.get(iv, set()) & set(self.tradable))
 
@@ -197,10 +208,11 @@ class Bot:
         if not btc or b.last_checked.get("__day") == btc[-1][0]:
             b.status["STRATEGY"] = "waiting for daily candle"
             return []
-        coins = [c for c in mk.tradable if c in mk.warmed.get(1440, set())]
-        if "BTC/USD" not in coins or len(coins) < 0.8 * len(mk.tradable):
-            b.status["STRATEGY"] = f"loading daily history {len(coins)}/{len(mk.tradable)}"
+        warm = [c for c in mk.tradable if c in mk.warmed.get(1440, set())]
+        if "BTC/USD" not in warm or len(warm) < 0.8 * len(mk.tradable):
+            b.status["STRATEGY"] = f"loading daily history {len(warm)}/{len(mk.tradable)}"
             return []
+        coins = mk.coins_for(s)
         b.last_checked["__day"] = btc[-1][0]
         b.status["STRATEGY"] = "analyzing"
         held = {p["symbol"] for p in acct.positions()}
@@ -439,7 +451,17 @@ def explain_all(bots: list["Bot"], mk: Market) -> None:
             series[c] = cs
     if "BTC/USD" not in series:
         return
-    m = market_from(series, {c: mk.spread_bps(c) for c in series})
+    full = market_from(series, {c: mk.spread_bps(c) for c in series})
+    markets = {}
+
+    def market_for(s):   # each bot sees its own coin list (same as its real 7 pm decision)
+        mine = (set(mk.coins_for(s)) | held_all) & set(series)
+        key = frozenset(mine)
+        if key not in markets:
+            markets[key] = full if len(mine) == len(series) else market_from(
+                {c: series[c] for c in mine}, {c: mk.spread_bps(c) for c in mine})
+        return markets[key]
+    m = full
     C = m.C
     btc = m.idx("BTC/USD")
     px_btc = C[-1, btc]
@@ -459,6 +481,8 @@ def explain_all(bots: list["Bot"], mk: Market) -> None:
             continue
         else:
             spec = s.lab
+        m = market_for(s)
+        C = m.C
         crowd = None
         if spec["kind"] == "crowd":   # explain the base strategy, plus the futures filter's state
             from .deriv import crowd_gate
@@ -479,9 +503,9 @@ def explain_all(bots: list["Bot"], mk: Market) -> None:
         sell, buy, keep = sorted(held - target), sorted(target - held), held & target
 
         # line 1: the mode and why
-        if k in ("regime", "ensemble", "score_rotation", "ind", "resid") and spec.get("filt"):
+        if k in ("regime", "ensemble", "score_rotation", "ind", "resid", "ath") and spec.get("filt"):
             d, avg = btc_vs(spec["filt"])
-            if k == "score_rotation":
+            if k in ("score_rotation", "ath"):
                 mode = "TRADING" if d > 0 else "CASH"
                 why = f"BTC {d:+.1%} vs {spec['filt']}d avg (${avg:,.0f})"
             else:
