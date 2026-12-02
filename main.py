@@ -717,6 +717,15 @@ def cmd_report(a) -> None:
     console.print(hud_panel(t, f"PAPER TRADING REPORT: {a.bot.upper()} BOT"))
 
 
+def cmd_replay(a) -> None:
+    from kbot import replay
+    from kbot.kraken import KrakenREST
+    rest = KrakenREST()
+    with console.status("[bold cyan]Getting the coin list from Kraken...[/]"):
+        mk = rest.markets(settings(a))
+    replay.run(console, rest, mk, a.period, a.speed)
+
+
 def cmd_reset(a) -> None:
     from kbot.paper import PaperAccount, db_for
     for n in (PROFILES if a.bot == "all" else [a.bot]):
@@ -799,6 +808,10 @@ def main() -> None:
     x = sub.add_parser("report", help="one bot's live paper results")
     x.add_argument("--bot", choices=bot_names, default="day")
     x.set_defaults(func=cmd_report)
+    x = sub.add_parser("replay", help="watch the bots race through a past market at high speed")
+    x.add_argument("period", nargs="?", help="2017, 2018, 2020-21, 2022, 2023-24 or last-year (default: a menu)")
+    x.add_argument("--speed", type=float, help="frames per second (default 2 for weekly, 6 for daily)")
+    x.set_defaults(func=cmd_replay)
     x = sub.add_parser("reset", help="wipe a paper account")
     x.add_argument("--bot", choices=bot_names + ["all"], default="day")
     x.set_defaults(func=cmd_reset)

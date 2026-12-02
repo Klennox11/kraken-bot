@@ -1007,3 +1007,28 @@ def w_resid(m: Market, univ="top20", top=3, lookback=21, filt=100, beta_n=60) ->
     W = _rotate(m, np.where(ret(C, lookback) > 0, score, np.nan), top, 1, 0, univ)
     dip = weights_for(m, dict(kind="rsi", univ="top20", buy_below=25, sell_above=70))
     return np.where(_btc_up(m, filt)[:, None], W, dip)
+
+
+def weekly_spec(spec: dict) -> dict:
+    """Translate a daily strategy spec to weekly bars (7 days = 1 week), for the 13-year checks/replays."""
+    spec = dict(spec)
+    k = spec["kind"]
+    if k == "crowd":                     # no futures data before 2022: run the base strategy
+        return weekly_spec(spec["base"])
+    if k in ("rotation", "score_rotation"):
+        spec.update(lookback=max(2, round(spec["lookback"] / 7)),
+                    filt=max(2, round(spec["filt"] / 7)) if spec["filt"] else 0, reb=1)
+    elif k == "regime":
+        spec.update(mom=weekly_spec(spec["mom"]), rsi=weekly_spec(spec["rsi"]), filt=max(2, round(spec["filt"] / 7)))
+    elif k == "ind":
+        spec.update(lookback=max(2, round(spec["lookback"] / 7)), filt=max(2, round(spec["filt"] / 7)))
+    elif k == "resid":
+        spec.update(lookback=max(2, round(spec["lookback"] / 7)), filt=max(2, round(spec["filt"] / 7)),
+                    beta_n=max(4, round(spec.get("beta_n", 60) / 7)))
+    elif k == "sma":
+        spec["n"] = max(2, round(spec["n"] / 7))
+    elif k == "rsi":
+        spec.update(buy_below=30, sell_above=70)
+    elif k == "blend":
+        spec["parts"] = [weekly_spec(p) for p in spec["parts"]]
+    return spec
