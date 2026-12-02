@@ -622,6 +622,17 @@ def render_arena(bots: list[Bot], mk: Market) -> Layout:
             d = q["last"] / avg - 1
             stats.append(f"{n}d ", "grey50")
             stats.append(f"{d:+.0%} ", "green" if d > 0 else "red")
+        # RSI(14) on daily closes, "if the day ended now" (same formula the dip-buyers use at 7 pm)
+        try:
+            import numpy as np
+            from .lab import rsi
+            closes = np.array([x[4] for x in c[-200:]] + [q["last"]], float)
+            r = float(rsi(closes[:, None], 14)[-1, 0])
+            stats.append("RSI ", "grey50")
+            stats.append(f"{r:.0f}", "bold green" if r < 25 else "bold red" if r > 70 else "white")
+            stats.append(" (buy<25 sell>70)", "grey50")
+        except Exception:
+            pass
         stats.append("\n")
     stats.append("● live" if mk.feed.connected else "● reconnecting", "green" if mk.feed.connected else AMBER)
     stats.append(f" · {len(mk.tradable)} coins · {datetime.now(TORONTO).strftime('%a %H:%M')}", "grey50")
