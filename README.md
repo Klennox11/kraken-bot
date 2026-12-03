@@ -186,6 +186,15 @@ coin-dropout 10/10 profitable; 13-year weekly check +48% a year since 2018, wors
 (2018 -12%, 2022 -9%). The arena now watches ~300 coins (the loosest list any bot needs); every other
 bot keeps its own volume/spread filter, so their decisions don't change.
 
+## The 6,000-bot generator (Dec 3, 2026)
+6,000 bots assembled at random from building blocks (entries: new highs, momentum rank, RSI dips,
+volume surges, MA crosses, acceleration; filters: liquidity, BTC trend, pump and volatility caps; exits:
+moving average, trailing stop, time, RSI; 1-5 coins), all Kraken coins, real fees, $5 minimum orders.
+Median bot -52%, best 17x, none 30x+. Picking the best on the first 60% of days gave a median -20% on
+the unseen last 40%: most "winners" are luck. Added the most robust all-in bot as **`rocket`**: 1 hot
+coin (top 10% 14-day run, no recent pumps, calm volatility), 30% trailing stop, only while BTC > its
+20-day average. About 10x over ~17 months, coin-dropout typical 10x but bad case 1.7x, worst drop -58%.
+
 ## 13 years, year by year (`uv run main.py history`, weekly candles, real fee tiers)
 | Bot | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Years up |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

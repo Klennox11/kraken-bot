@@ -150,6 +150,10 @@ PROFILES["resid-mom"] = dict(strategy="lab", interval=1440, exit="weights", max_
 PROFILES["ath-breakout"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=10,
                                 min_volume_usd=10_000, max_spread_bps=100,   # needs the wider coin list it was tested on
                                 lab=dict(kind="ath", liq=100_000, top=3, filt=50, exit=20, max_spread=100))
+# ---- 6,000-bot generator winner: ROCKET, all-in on one hot coin with a 30% trailing stop (high risk)
+PROFILES["rocket"] = dict(strategy="lab", interval=1440, exit="weights", max_positions=1,
+                          min_volume_usd=10_000, max_spread_bps=100,
+                          lab=dict(kind="rocket", liq=10_000, lb=14, filt=20, pump=0.2, maxvol=0.08, trail=0.3, top=1))
 
 # the arena's default lineup: the top 6 by the average of last-12-months return and
 # full-23.5-months yearly return (Nov 28, 2026, real Kraken fee tiers), the LOTTERY wildcard,
@@ -164,7 +168,9 @@ ARENA_DEFAULT = ["regime-max", "crazy", "vs-btc", "regime", "super-blend", "volu
                  # round 7: residual momentum (coins rising on their own, not just with Bitcoin)
                  "resid-mom",
                  # round 8: buys coins closing at a new all-time high
-                 "ath-breakout"]
+                 "ath-breakout",
+                 # the 6,000-bot generator's winner: one hot coin at a time (high risk, an experiment)
+                 "rocket"]
 
 
 @dataclass
@@ -272,6 +278,9 @@ class Settings:
         if k == "ind":
             return (f"daily, best {spec['top']} by {spec['lookback']}d run confirmed by {spec['ind'].upper()}, "
                     f"BTC>{spec['filt']}d; else RSI dip-buying")
+        if k == "rocket":
+            return (f"daily, ALL-IN on 1 hot coin (top 10% {spec['lb']}d run, no pumps), sell {spec['trail']:.0%} "
+                    f"off its high, only while BTC>{spec['filt']}d")
         if k == "ath":
             return (f"daily, coins closing at a new all-time high (${spec['liq'] / 1000:,.0f}k+/day), best {spec['top']}, "
                     f"sell below {spec['exit']}d avg, only while BTC>{spec['filt']}d")

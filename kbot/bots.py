@@ -503,9 +503,9 @@ def explain_all(bots: list["Bot"], mk: Market) -> None:
         sell, buy, keep = sorted(held - target), sorted(target - held), held & target
 
         # line 1: the mode and why
-        if k in ("regime", "ensemble", "score_rotation", "ind", "resid", "ath") and spec.get("filt"):
+        if k in ("regime", "ensemble", "score_rotation", "ind", "resid", "ath", "rocket") and spec.get("filt"):
             d, avg = btc_vs(spec["filt"])
-            if k in ("score_rotation", "ath"):
+            if k in ("score_rotation", "ath", "rocket"):
                 mode = "TRADING" if d > 0 else "CASH"
                 why = f"BTC {d:+.1%} vs {spec['filt']}d avg (${avg:,.0f})"
             else:

@@ -545,6 +545,8 @@ def weights_for(m: Market, spec: dict) -> np.ndarray:
         return w_riskmom(m, spec["top"], spec["lookback"], spec["filt"], spec["univ"], spec["target"])
     if k == "ind":
         return w_ind(m, spec)
+    if k == "rocket":
+        return w_rocket(m, spec)
     if k == "ath":
         return w_ath(m, spec.get("liq", 100_000), spec.get("top", 3), spec.get("filt", 50), spec.get("exit", 20),
                      spec.get("max_spread", 100), spec.get("bar_days", 1))
@@ -1037,6 +1039,8 @@ def weekly_spec(spec: dict) -> dict:
                     beta_n=max(4, round(spec.get("beta_n", 60) / 7)))
     elif k == "ath":
         spec.update(bar_days=7)
+    elif k == "rocket":
+        spec.update(lb=max(2, round(spec["lb"] / 7)), filt=max(2, round(spec["filt"] / 7)))
     elif k == "sma":
         spec["n"] = max(2, round(spec["n"] / 7))
     elif k == "rsi":
@@ -1083,3 +1087,47 @@ def w_ath(m: Market, liq=100_000, top=3, filt=50, exit_n=20, max_spread=100, bar
     W = W * _btc_up(m, max(2, round(filt / bar_days)) if filt else 0)[:, None]
     tot = W.sum(axis=1, keepdims=True)
     return np.where(tot > 1, W / np.maximum(tot, 1e-12), W)   # more than `top` breakouts: share the money
+
+
+# ================================================================ 6,000-bot generator winner
+def w_rocket(m: Market, spec: dict) -> np.ndarray:
+    """ROCKET (found by testing 6,000 randomly built bots, Dec 3, 2026): all-in on ONE coin.
+    Shopping list: coins trading `liq`+ dollars a day (30-day avg), spread < 1%, no single-day jump over
+    `pump` in the last 10 days, daily volatility under `maxvol`. Buy: a coin whose `lb`-day run is in the
+    top 10% of that list (strongest 30-day run first), only while BTC is above its `filt`-day average.
+    Sell: when it falls `trail` from its best price since buying. Daily: 9-10x over ~17 months,
+    coin-dropout typical 10x but bad case 1.7x, worst drop -58%: a high-risk bot."""
+    C = m.C
+    V = np.nan_to_num(m.V)
+    lr = np.diff(np.log(C), axis=0, prepend=np.nan)
+    usd = rolling(V, 30, np.nanmean)
+    age = np.cumsum(np.isfinite(C), axis=0)
+    ok = ((usd >= spec["liq"]) & (m.spread_bps[None, :] <= 100) & (age >= 30)
+          & (rolling(lr, 10, np.nanmax) < np.log(1 + spec["pump"])) & (rolling(lr, 30, np.nanstd) < spec["maxvol"]))
+    r = ret(C, spec["lb"])
+    with np.errstate(all="ignore"):
+        p90 = np.nanpercentile(np.where(ok, r, np.nan), 90, axis=1, keepdims=True)
+    ent = ok & np.nan_to_num(r > p90).astype(bool)
+    rank = ret(C, 30)
+    btc_ok = _btc_up(m, spec["filt"]) if spec["filt"] else np.ones(len(C), bool)
+    T, N = C.shape
+    top = spec.get("top", 1)
+    W = np.zeros((T, N))
+    held = {}
+    for t in range(T):
+        for j in list(held):
+            c = C[t, j]
+            if not np.isfinite(c):
+                held.pop(j)
+                continue
+            held[j] = max(held[j], c)
+            if c < held[j] * (1 - spec["trail"]):
+                held.pop(j)
+        if btc_ok[t] and len(held) < top:
+            cand = [j for j in np.nonzero(ent[t])[0] if j not in held]
+            cand.sort(key=lambda j: -(rank[t, j] if np.isfinite(rank[t, j]) else -1e18))
+            for j in cand[:top - len(held)]:
+                held[j] = C[t, j]
+        for j in held:
+            W[t, j] = 1 / top
+    return W
