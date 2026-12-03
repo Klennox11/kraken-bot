@@ -225,8 +225,18 @@ class Bot:
         series = {c: mk.feed.closed_candles(c, 1440) for c in set(coins) | held}
         series = {c: v for c, v in series.items() if len(v) >= 30}
         m = market_from(series, {c: mk.spread_bps(c) for c in series})
-        row = weights_for(m, s.lab)[-1]
+        Wt = weights_for(m, s.lab)
+        row = Wt[-1]
         target = {m.coins[j]: float(row[j]) for j in range(len(m.coins)) if row[j] > 1e-6}
+        if not held and not acct.trades(1) and len(Wt) > 1:
+            # a brand-new bot doesn't jump into trades its rules started days ago (at a worse price):
+            # its first buys are only FRESH signals, coins its rules pick today but not yesterday
+            fresh = {m.coins[j] for j in range(len(m.coins)) if row[j] > 1e-6 and Wt[-2][j] <= 1e-6}
+            late = sorted(set(target) - fresh)
+            if late:
+                b.log("STRATEGY", "new bot: skipping trades already in progress (" +
+                      ", ".join(x.split("/")[0] for x in late[:5]) + "); waiting for fresh signals", "grey50")
+            target = {k: v for k, v in target.items() if k in fresh}
         b.counts["checks"] += len(series)
         for sym in sorted(held - set(target)):
             self.sell_now(mk, sym, "strategy exit")
